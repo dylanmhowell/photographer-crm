@@ -29,4 +29,4 @@ A **package** sets price and payment rules. Creating a job copies those rules on
 
 ## Non-goals (for now)
 
-Galleries, complex tax suites, multi-user studio seats, SMS, Stripe (PayPal first).
+Galleries, complex tax suites, multi-user studio seats, and turning this into a full multi-tenant SaaS. PayPal is the default checkout path; Stripe and other processors can be discussed as optional adapters. SMS is optional via Twilio when configured.
