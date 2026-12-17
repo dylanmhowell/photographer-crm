@@ -2,6 +2,13 @@
 import { eq } from "drizzle-orm";
 import AppLayout from "../../layouts/AppLayout.astro";
 import { workspaces } from "../../db/schema";
+import {
+  BODY_FONTS,
+  HEADING_FONTS,
+  googleFontsHref,
+  normalizeHexColor,
+  resolveBrand,
+} from "../../lib/brand";
 import { isTwilioConfigured } from "../../lib/sms";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 
@@ -16,6 +23,16 @@ if (Astro.request.method === "POST") {
   const businessName = String(form.get("businessName") ?? "").trim();
   const timezone = String(form.get("timezone") ?? "America/Denver").trim();
   const defaultContractBody = String(form.get("defaultContractBody") ?? "");
+  const brandLogoUrl = String(form.get("brandLogoUrl") ?? "").trim();
+  const brandAccentColor = normalizeHexColor(String(form.get("brandAccentColor") ?? ""));
+  const brandBackgroundColor = normalizeHexColor(
+    String(form.get("brandBackgroundColor") ?? ""),
+  );
+  const brandHeadingFont = String(form.get("brandHeadingFont") ?? "").trim();
+  const brandBodyFont = String(form.get("brandBodyFont") ?? "").trim();
+
+  const headingOk = HEADING_FONTS.some((f) => f.id === brandHeadingFont);
+  const bodyOk = BODY_FONTS.some((f) => f.id === brandBodyFont);
 
   await db
     .update(workspaces)
@@ -23,12 +40,19 @@ if (Astro.request.method === "POST") {
       businessName: businessName || null,
       timezone,
       defaultContractBody,
+      brandLogoUrl: brandLogoUrl || null,
+      brandAccentColor,
+      brandBackgroundColor,
+      brandHeadingFont: headingOk ? brandHeadingFont : null,
+      brandBodyFont: bodyOk ? brandBodyFont : null,
       updatedAt: new Date(),
     })
     .where(eq(workspaces.id, workspace.id));
 
   return Astro.redirect("/app/settings?notice=Saved");
 }
+
+const brand = resolveBrand(workspace);
 
 const integrations = [
   {
@@ -50,11 +74,12 @@ const integrations = [
 ---
 
 <AppLayout title="Settings" workspaceName={workspace.businessName ?? workspace.name}>
+  <link slot="head" href={googleFontsHref(brand)} rel="stylesheet" />
   <div class="mb-8">
     <h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
     <p class="mt-1 text-[var(--color-ink-muted)]">
-      Studio details and the default contract template. Integrations are configured via environment
-      variables (see <code>.env.example</code>).
+      Studio details, client-facing brand, and the default contract template. Integrations are
+      configured via environment variables (see <code>.env.example</code>).
     </p>
   </div>
 
@@ -91,29 +116,198 @@ const integrations = [
     </p>
   </section>
 
-  <form class="panel grid max-w-2xl gap-5" method="POST">
-    <div class="field">
-      <label for="businessName">Business name</label>
-      <input
-        id="businessName"
-        name="businessName"
-        value={workspace.businessName ?? ""}
-      />
-    </div>
-    <div class="field">
-      <label for="timezone">Timezone</label>
-      <input id="timezone" name="timezone" value={workspace.timezone} />
-    </div>
-    <div class="field">
-      <label for="defaultContractBody">Default contract</label>
-      <textarea id="defaultContractBody" name="defaultContractBody" rows="14"
-        >{workspace.defaultContractBody ?? ""}</textarea
+  <form class="grid max-w-2xl gap-6" method="POST">
+    <section class="panel grid gap-5">
+      <div>
+        <h2 class="text-lg font-semibold">Studio</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Shown in the app and used as the fallback name on client-facing pages.
+        </p>
+      </div>
+      <div class="field">
+        <label for="businessName">Business name</label>
+        <input
+          id="businessName"
+          name="businessName"
+          value={workspace.businessName ?? ""}
+        />
+      </div>
+      <div class="field">
+        <label for="timezone">Timezone</label>
+        <input id="timezone" name="timezone" value={workspace.timezone} />
+      </div>
+    </section>
+
+    <section class="panel grid gap-5">
+      <div>
+        <h2 class="text-lg font-semibold">Brand</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Applied to the client portal and reminder emails — not the photographer app chrome.
+        </p>
+      </div>
+      <div class="field">
+        <label for="brandLogoUrl">Logo URL</label>
+        <input
+          id="brandLogoUrl"
+          name="brandLogoUrl"
+          type="url"
+          placeholder="https://…"
+          value={workspace.brandLogoUrl ?? ""}
+        />
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Paste a publicly reachable image URL (PNG/SVG/JPG). Upload hosting comes later.
+        </p>
+        {
+          brand.logoUrl && (
+            <div class="mt-2 rounded-lg border border-[var(--color-line)] bg-white p-3">
+              <img
+                src={brand.logoUrl}
+                alt="Logo preview"
+                class="max-h-16 w-auto object-contain"
+              />
+            </div>
+          )
+        }
+      </div>
+      <div class="grid gap-5 sm:grid-cols-2">
+        <div class="field">
+          <label for="brandAccentColor">Accent color</label>
+          <div class="flex items-center gap-2">
+            <input
+              id="brandAccentColorPicker"
+              type="color"
+              value={brand.accentColor}
+              class="h-10 w-12 cursor-pointer rounded border border-[var(--color-line)] bg-white p-1"
+              aria-label="Pick accent color"
+            />
+            <input
+              id="brandAccentColor"
+              name="brandAccentColor"
+              value={workspace.brandAccentColor ?? brand.accentColor}
+              pattern={"^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$"}
+              placeholder="#0f766e"
+              class="min-w-0 flex-1"
+            />
+          </div>
+        </div>
+        <div class="field">
+          <label for="brandBackgroundColor">Background color</label>
+          <div class="flex items-center gap-2">
+            <input
+              id="brandBackgroundColorPicker"
+              type="color"
+              value={brand.backgroundColor}
+              class="h-10 w-12 cursor-pointer rounded border border-[var(--color-line)] bg-white p-1"
+              aria-label="Pick background color"
+            />
+            <input
+              id="brandBackgroundColor"
+              name="brandBackgroundColor"
+              value={workspace.brandBackgroundColor ?? brand.backgroundColor}
+              pattern={"^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$"}
+              placeholder="#f7f4ef"
+              class="min-w-0 flex-1"
+            />
+          </div>
+        </div>
+      </div>
+      <div class="grid gap-5 sm:grid-cols-2">
+        <div class="field">
+          <label for="brandHeadingFont">Heading font</label>
+          <select id="brandHeadingFont" name="brandHeadingFont">
+            {
+              HEADING_FONTS.map((font) => (
+                <option
+                  value={font.id}
+                  selected={brand.headingFont.id === font.id}
+                >
+                  {font.label}
+                </option>
+              ))
+            }
+          </select>
+        </div>
+        <div class="field">
+          <label for="brandBodyFont">Body font</label>
+          <select id="brandBodyFont" name="brandBodyFont">
+            {
+              BODY_FONTS.map((font) => (
+                <option value={font.id} selected={brand.bodyFont.id === font.id}>
+                  {font.label}
+                </option>
+              ))
+            }
+          </select>
+        </div>
+      </div>
+      <div
+        class="rounded-xl border border-[var(--color-line)] p-4"
+        style={`background:${brand.backgroundColor};`}
       >
-      <p class="text-xs text-[var(--color-ink-muted)]">
-        Merge fields: {"{{businessName}}"}, {"{{clientName}}"}, {"{{eventDate}}"}, {"{{packageName}}"},
-        {"{{packageTotal}}"}, {"{{paymentTerms}}"}
-      </p>
-    </div>
+        <p class="text-xs font-semibold uppercase tracking-wide" style={`color:${brand.accentColor};`}>
+          Preview
+        </p>
+        <p
+          class="mt-1 text-2xl font-semibold tracking-tight"
+          style={`font-family:${brand.headingFont.family};color:#1c1917;`}
+        >
+          {workspace.businessName ?? workspace.name}
+        </p>
+        <p class="mt-1 text-sm" style={`font-family:${brand.bodyFont.family};color:#57534e;`}>
+          Client portal buttons and links will use your accent color.
+        </p>
+        <span
+          class="mt-3 inline-flex rounded-lg px-3 py-2 text-sm font-semibold text-white"
+          style={`background:${brand.accentColor};`}
+        >
+          Sign contract
+        </span>
+      </div>
+    </section>
+
+    <section class="panel grid gap-5">
+      <div>
+        <h2 class="text-lg font-semibold">Default contract</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Copied onto new jobs unless the package overrides it.
+        </p>
+      </div>
+      <div class="field">
+        <label for="defaultContractBody">Contract template</label>
+        <textarea id="defaultContractBody" name="defaultContractBody" rows="14"
+          >{workspace.defaultContractBody ?? ""}</textarea
+        >
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Merge fields: {"{{businessName}}"}, {"{{clientName}}"}, {"{{eventDate}}"}, {"{{packageName}}"},
+          {"{{packageTotal}}"}, {"{{paymentTerms}}"}
+        </p>
+      </div>
+    </section>
+
     <button class="btn btn-primary w-fit" type="submit">Save settings</button>
   </form>
 </AppLayout>
+
+<script>
+  function syncColorInputs(textId: string, pickerId: string) {
+    const text = document.getElementById(textId) as HTMLInputElement | null;
+    const picker = document.getElementById(pickerId) as HTMLInputElement | null;
+    if (!text || !picker) return;
+
+    picker.addEventListener("input", () => {
+      text.value = picker.value;
+    });
+    text.addEventListener("change", () => {
+      if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(text.value.trim())) {
+        const v = text.value.trim();
+        picker.value =
+          v.length === 4
+            ? `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`
+            : v;
+      }
+    });
+  }
+
+  syncColorInputs("brandAccentColor", "brandAccentColorPicker");
+  syncColorInputs("brandBackgroundColor", "brandBackgroundColorPicker");
+</script>
