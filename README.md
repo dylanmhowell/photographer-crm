@@ -70,6 +70,11 @@ Authorization: Bearer <CRON_SECRET>
 
 Set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, and `PAYPAL_MODE=sandbox|live`. Until then, photographers can **Mark paid** on a job for offline/invoice payments.
 
+## Email & SMS
+
+- **Resend** — set `RESEND_API_KEY` for questionnaire + final-payment emails (daily cron).
+- **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, the same cron also texts clients who have a phone on the job. Without Twilio, SMS is skipped (no error).
+
 ## License
 
 MIT — free for photographers to self-host and adapt.

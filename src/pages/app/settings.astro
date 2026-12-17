@@ -2,12 +2,13 @@
 import { eq } from "drizzle-orm";
 import AppLayout from "../../layouts/AppLayout.astro";
 import { workspaces } from "../../db/schema";
+import { isTwilioConfigured } from "../../lib/sms";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
-const { workspace, db } = auth;
+const { workspace, db, env } = auth;
 const notice = Astro.url.searchParams.get("notice");
 
 if (Astro.request.method === "POST") {
@@ -28,13 +29,32 @@ if (Astro.request.method === "POST") {
 
   return Astro.redirect("/app/settings?notice=Saved");
 }
+
+const integrations = [
+  {
+    name: "Resend (email)",
+    ready: Boolean(env.RESEND_API_KEY),
+    hint: "Set RESEND_API_KEY (+ optional EMAIL_FROM)",
+  },
+  {
+    name: "Twilio (SMS)",
+    ready: isTwilioConfigured(env),
+    hint: "Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER",
+  },
+  {
+    name: "PayPal",
+    ready: Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET),
+    hint: "Set PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_MODE",
+  },
+];
 ---
 
 <AppLayout title="Settings" workspaceName={workspace.businessName ?? workspace.name}>
   <div class="mb-8">
     <h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
     <p class="mt-1 text-[var(--color-ink-muted)]">
-      Studio details and the default contract template. PayPal and email use environment variables.
+      Studio details and the default contract template. Integrations are configured via environment
+      variables (see <code>.env.example</code>).
     </p>
   </div>
 
@@ -43,6 +63,33 @@ if (Astro.request.method === "POST") {
       <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
     )
   }
+
+  <section class="panel mb-6 max-w-2xl">
+    <h2 class="mb-3 text-lg font-semibold">Integrations</h2>
+    <ul class="space-y-3 text-sm">
+      {
+        integrations.map((item) => (
+          <li class="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--color-line)] pb-3 last:border-0 last:pb-0">
+            <div>
+              <p class="font-semibold">{item.name}</p>
+              <p class="text-[var(--color-ink-muted)]">{item.hint}</p>
+            </div>
+            <span
+              class:list={[
+                "status-pill",
+                item.ready ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900",
+              ]}
+            >
+              {item.ready ? "Configured" : "Not set"}
+            </span>
+          </li>
+        ))
+      }
+    </ul>
+    <p class="mt-3 text-xs text-[var(--color-ink-muted)]">
+      SMS reminders only send when Twilio is configured and the client has a phone number on the job.
+    </p>
+  </section>
 
   <form class="panel grid max-w-2xl gap-5" method="POST">
     <div class="field">

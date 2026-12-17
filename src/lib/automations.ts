@@ -5,6 +5,7 @@ import type { AppEnv } from "./env";
 import { formatCents } from "./money";
 import { addDays } from "./payments-schedule";
 import { sendEmail } from "./email";
+import { sendSms } from "./sms";
 
 function startOfUtcDay(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -24,11 +25,13 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
 
   let questionnaires = 0;
   let reminders = 0;
+  let smsSent = 0;
 
   for (const job of activeJobs) {
     if (!job.workspace || !job.client) continue;
     const portalUrl = new URL(`/c/${job.clientToken}`, env.APP_URL).toString();
     const daysBefore = job.automations.questionnaireDaysBefore;
+    const studio = job.workspace.businessName || job.workspace.name;
 
     if (
       daysBefore != null &&
@@ -48,6 +51,18 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
 <p>Please fill out your questionnaire so we can prepare for ${job.title}.</p>
 <p><a href="${portalUrl}">Open your client portal</a></p>`,
         });
+
+        if (job.client.phone) {
+          const sms = await sendSms(db, env, {
+            workspaceId: job.workspaceId,
+            jobId: job.id,
+            kind: "questionnaire",
+            to: job.client.phone,
+            body: `${studio}: Please fill out your questionnaire for ${job.title}: ${portalUrl}`,
+          });
+          if (sms.sent) smsSent += 1;
+        }
+
         await db
           .update(jobs)
           .set({ questionnaireSentAt: new Date(), updatedAt: new Date() })
@@ -63,6 +78,11 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
       const reminderDays = job.automations.finalReminderDaysBeforeDue ?? 7;
       const sendOn = startOfUtcDay(addDays(finalPayment.dueAt, -reminderDays));
       if (sendOn.getTime() <= today.getTime()) {
+        const dueLabel = finalPayment.dueAt.toLocaleDateString("en-US", {
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        });
         await sendEmail(db, env, {
           workspaceId: job.workspaceId,
           jobId: job.id,
@@ -71,9 +91,21 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
           subject: `Reminder: final payment due soon`,
           html: `<p>Hi ${job.client.name},</p>
 <p>This is a reminder that your final payment of <strong>${formatCents(finalPayment.amountCents)}</strong>
-is due on ${finalPayment.dueAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.</p>
+is due on ${dueLabel}.</p>
 <p><a href="${portalUrl}">Pay in your client portal</a></p>`,
         });
+
+        if (job.client.phone) {
+          const sms = await sendSms(db, env, {
+            workspaceId: job.workspaceId,
+            jobId: job.id,
+            kind: "final_payment_reminder",
+            to: job.client.phone,
+            body: `${studio}: Final payment of ${formatCents(finalPayment.amountCents)} is due ${dueLabel}. Pay here: ${portalUrl}`,
+          });
+          if (sms.sent) smsSent += 1;
+        }
+
         await db
           .update(jobs)
           .set({ finalReminderSentAt: new Date(), updatedAt: new Date() })
@@ -83,5 +115,5 @@ is due on ${finalPayment.dueAt.toLocaleDateString("en-US", { month: "long", day:
     }
   }
 
-  return { questionnaires, reminders, scanned: activeJobs.length };
+  return { questionnaires, reminders, smsSent, scanned: activeJobs.length };
 }

@@ -7,6 +7,10 @@ export type AppEnv = {
   APP_URL: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  /** E.164 sender, e.g. +15551234567 */
+  TWILIO_FROM_NUMBER?: string;
   PAYPAL_CLIENT_ID?: string;
   PAYPAL_CLIENT_SECRET?: string;
   PAYPAL_MODE?: "sandbox" | "live";
@@ -54,6 +58,9 @@ export function readEnv(
     APP_URL: appUrl,
     RESEND_API_KEY: merged.RESEND_API_KEY,
     EMAIL_FROM: merged.EMAIL_FROM ?? "Simple CRM <onboarding@resend.dev>",
+    TWILIO_ACCOUNT_SID: merged.TWILIO_ACCOUNT_SID,
+    TWILIO_AUTH_TOKEN: merged.TWILIO_AUTH_TOKEN,
+    TWILIO_FROM_NUMBER: merged.TWILIO_FROM_NUMBER,
     PAYPAL_CLIENT_ID: merged.PAYPAL_CLIENT_ID,
     PAYPAL_CLIENT_SECRET: merged.PAYPAL_CLIENT_SECRET,
     PAYPAL_MODE: (merged.PAYPAL_MODE as "sandbox" | "live" | undefined) ?? "sandbox",
