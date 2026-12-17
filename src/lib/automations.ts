@@ -1,6 +1,11 @@
 import { and, eq, ne } from "drizzle-orm";
 import type { Db } from "../db";
 import { jobs } from "../db/schema";
+import {
+  brandedPortalLink,
+  resolveBrand,
+  wrapBrandedEmailHtml,
+} from "./brand";
 import type { AppEnv } from "./env";
 import { formatCents } from "./money";
 import { addDays } from "./payments-schedule";
@@ -32,6 +37,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
     const portalUrl = new URL(`/c/${job.clientToken}`, env.APP_URL).toString();
     const daysBefore = job.automations.questionnaireDaysBefore;
     const studio = job.workspace.businessName || job.workspace.name;
+    const brand = resolveBrand(job.workspace);
 
     if (
       daysBefore != null &&
@@ -47,9 +53,13 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
           kind: "questionnaire",
           to: job.client.email,
           subject: `Questionnaire for your upcoming session`,
-          html: `<p>Hi ${job.client.name},</p>
-<p>Please fill out your questionnaire so we can prepare for ${job.title}.</p>
-<p><a href="${portalUrl}">Open your client portal</a></p>`,
+          html: wrapBrandedEmailHtml({
+            brand,
+            studioName: studio,
+            bodyHtml: `<p style="margin:0 0 12px;">Hi ${job.client.name},</p>
+<p style="margin:0 0 12px;">Please fill out your questionnaire so we can prepare for ${job.title}.</p>
+${brandedPortalLink(portalUrl, "Open your client portal", brand.accentColor)}`,
+          }),
         });
 
         if (job.client.phone) {
@@ -89,10 +99,14 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
           kind: "final_payment_reminder",
           to: job.client.email,
           subject: `Reminder: final payment due soon`,
-          html: `<p>Hi ${job.client.name},</p>
-<p>This is a reminder that your final payment of <strong>${formatCents(finalPayment.amountCents)}</strong>
+          html: wrapBrandedEmailHtml({
+            brand,
+            studioName: studio,
+            bodyHtml: `<p style="margin:0 0 12px;">Hi ${job.client.name},</p>
+<p style="margin:0 0 12px;">This is a reminder that your final payment of <strong>${formatCents(finalPayment.amountCents)}</strong>
 is due on ${dueLabel}.</p>
-<p><a href="${portalUrl}">Pay in your client portal</a></p>`,
+${brandedPortalLink(portalUrl, "Pay in your client portal", brand.accentColor)}`,
+          }),
         });
 
         if (job.client.phone) {

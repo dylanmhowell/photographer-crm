@@ -1,5 +1,10 @@
 ---
 import "../../../styles/global.css";
+import {
+  brandCssVariables,
+  googleFontsHref,
+  resolveBrand,
+} from "../../../lib/brand";
 import { getJobByClientToken } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
 import { describeSchedule, nextOpenPayment } from "../../../lib/payments-schedule";
@@ -15,6 +20,8 @@ if (!job || !job.workspace) {
 }
 
 const workspace = job.workspace;
+const brand = resolveBrand(workspace);
+const studioName = workspace.businessName ?? workspace.name;
 const openPayment = nextOpenPayment(job.payments);
 const questionnaire =
   job.package?.questionnaireTemplate ??
@@ -33,23 +40,29 @@ const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRE
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" style={brandCssVariables(brand)}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Source+Sans+3:wght@400;550;650;700&display=swap"
-      rel="stylesheet"
-    />
-    <title>{workspace.businessName ?? workspace.name} · Proposal</title>
+    <link href={googleFontsHref(brand)} rel="stylesheet" />
+    <title>{studioName} · Proposal</title>
   </head>
   <body>
     <div class="mx-auto max-w-2xl px-4 py-10">
+      {
+        brand.logoUrl ? (
+          <img
+            src={brand.logoUrl}
+            alt={studioName}
+            class="mb-4 max-h-14 w-auto object-contain"
+          />
+        ) : null
+      }
       <p class="text-sm font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
-        {workspace.businessName ?? workspace.name}
+        {studioName}
       </p>
       <h1 class="mt-2 font-display text-4xl font-semibold tracking-tight">{job.title}</h1>
       <p class="mt-2 text-[var(--color-ink-muted)]">
@@ -67,7 +80,12 @@ const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRE
 
       {
         notice && (
-          <p class="mt-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+          <p
+            class="mt-4 rounded-lg px-3 py-2 text-sm"
+            style={`background:color-mix(in oklab, ${brand.accentColor} 12%, white);color:color-mix(in oklab, ${brand.accentColor} 55%, #1c1917);`}
+          >
+            {notice}
+          </p>
         )
       }
 

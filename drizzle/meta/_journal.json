@@ -8,6 +8,13 @@
       "when": 1797529236840,
       "tag": "0000_nappy_mojo",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797532433284,
+      "tag": "0001_tricky_khan",
+      "breakpoints": true
     }
   ]
 }

@@ -115,6 +115,16 @@ export const workspaces = pgTable("workspaces", {
   ownerUserId: text("owner_user_id").notNull(),
   timezone: text("timezone").notNull().default("America/Denver"),
   businessName: text("business_name"),
+  /** Public URL to studio logo (client portal + emails) */
+  brandLogoUrl: text("brand_logo_url"),
+  /** Hex accent, e.g. #0f766e — buttons/links on client-facing surfaces */
+  brandAccentColor: text("brand_accent_color"),
+  /** Hex page background for client portal; null = product default */
+  brandBackgroundColor: text("brand_background_color"),
+  /** Curated heading font id from brand catalog; null = product default */
+  brandHeadingFont: text("brand_heading_font"),
+  /** Curated body font id from brand catalog; null = product default */
+  brandBodyFont: text("brand_body_font"),
   paypalClientId: text("paypal_client_id"),
   /** Encrypted or env-backed in production; stored for multi-workspace later */
   paypalMode: text("paypal_mode").notNull().default("sandbox"),
