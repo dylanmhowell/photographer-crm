@@ -115,6 +115,8 @@ export const workspaces = pgTable("workspaces", {
   ownerUserId: text("owner_user_id").notNull(),
   timezone: text("timezone").notNull().default("America/Denver"),
   businessName: text("business_name"),
+  /** Studio contact email (SignWell counter-signer + client-facing contact) */
+  contactEmail: text("contact_email"),
   /** Public URL to studio logo (client portal + emails) */
   brandLogoUrl: text("brand_logo_url"),
   /** Hex accent, e.g. #0f766e — buttons/links on client-facing surfaces */
@@ -200,6 +202,10 @@ export const jobs = pgTable(
       withTimezone: true,
     }),
     photographerSignatureName: text("photographer_signature_name"),
+    /** SignWell document id when e-sign is used */
+    signwellDocumentId: text("signwell_document_id"),
+    /** SignWell status snapshot (e.g. Pending, Completed) */
+    signwellStatus: text("signwell_status"),
     questionnaireSentAt: timestamp("questionnaire_sent_at", { withTimezone: true }),
     questionnaireCompletedAt: timestamp("questionnaire_completed_at", {
       withTimezone: true,

@@ -70,6 +70,17 @@ Authorization: Bearer <CRON_SECRET>
 
 Set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, and `PAYPAL_MODE=sandbox|live`. Until then, photographers can **Mark paid** on a job for offline/invoice payments.
 
+## SignWell (e-sign)
+
+Optional. When unset, clients still sign by typing their name.
+
+1. Create a free [SignWell](https://www.signwell.com) account → **Settings → API** → copy the API key into `SIGNWELL_API_KEY`.
+2. Keep `SIGNWELL_TEST_MODE=true` while testing (docs aren’t billable or legally binding).
+3. In SignWell, add a webhook pointing at `https://YOUR_APP_URL/api/webhooks/signwell`, then set `SIGNWELL_WEBHOOK_ID` to that webhook’s id (HMAC verification).
+4. Set **Contact email** under Settings — that’s the photographer counter-signer on dual-party contracts.
+
+The client portal shows **Sign with SignWell**; after the client signs, the job page offers your counter-signature. Typed-name signing remains as a fallback.
+
 ## Email & SMS
 
 - **Resend** — set `RESEND_API_KEY` for questionnaire + final-payment emails (daily cron).

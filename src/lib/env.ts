@@ -14,6 +14,12 @@ export type AppEnv = {
   PAYPAL_CLIENT_ID?: string;
   PAYPAL_CLIENT_SECRET?: string;
   PAYPAL_MODE?: "sandbox" | "live";
+  /** SignWell e-sign — https://www.signwell.com (Settings → API) */
+  SIGNWELL_API_KEY?: string;
+  /** Webhook id from SignWell (HMAC key for /api/webhooks/signwell) */
+  SIGNWELL_WEBHOOK_ID?: string;
+  /** When "true" / unset in non-live deploys, creates test-mode docs (not billable) */
+  SIGNWELL_TEST_MODE?: string;
   CRON_SECRET?: string;
 };
 
@@ -64,6 +70,9 @@ export function readEnv(
     PAYPAL_CLIENT_ID: merged.PAYPAL_CLIENT_ID,
     PAYPAL_CLIENT_SECRET: merged.PAYPAL_CLIENT_SECRET,
     PAYPAL_MODE: (merged.PAYPAL_MODE as "sandbox" | "live" | undefined) ?? "sandbox",
+    SIGNWELL_API_KEY: merged.SIGNWELL_API_KEY,
+    SIGNWELL_WEBHOOK_ID: merged.SIGNWELL_WEBHOOK_ID,
+    SIGNWELL_TEST_MODE: merged.SIGNWELL_TEST_MODE,
     CRON_SECRET: merged.CRON_SECRET,
   };
 }
