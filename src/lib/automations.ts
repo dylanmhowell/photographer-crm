@@ -9,6 +9,7 @@ import {
 import type { AppEnv } from "./env";
 import { formatCents } from "./money";
 import { addDays } from "./payments-schedule";
+import { escapeHtml } from "./security";
 import { sendEmail } from "./email";
 import { sendSms } from "./sms";
 
@@ -34,10 +35,15 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
 
   for (const job of activeJobs) {
     if (!job.workspace || !job.client) continue;
-    const portalUrl = new URL(`/c/${job.clientToken}`, env.APP_URL).toString();
+    const portalUrl = new URL(
+      `/c/${encodeURIComponent(job.clientToken)}`,
+      env.APP_URL,
+    ).toString();
     const daysBefore = job.automations.questionnaireDaysBefore;
     const studio = job.workspace.businessName || job.workspace.name;
     const brand = resolveBrand(job.workspace);
+    const safeClientName = escapeHtml(job.client.name);
+    const safeJobTitle = escapeHtml(job.title);
 
     if (
       daysBefore != null &&
@@ -56,28 +62,32 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
           html: wrapBrandedEmailHtml({
             brand,
             studioName: studio,
-            bodyHtml: `<p style="margin:0 0 12px;">Hi ${job.client.name},</p>
-<p style="margin:0 0 12px;">Please fill out your questionnaire so we can prepare for ${job.title}.</p>
+            bodyHtml: `<p style="margin:0 0 12px;">Hi ${safeClientName},</p>
+<p style="margin:0 0 12px;">Please fill out your questionnaire so we can prepare for ${safeJobTitle}.</p>
 ${brandedPortalLink(portalUrl, "Open your client portal", brand.accentColor)}`,
           }),
         });
-
-        if (job.client.phone) {
-          const sms = await sendSms(db, env, {
-            workspaceId: job.workspaceId,
-            jobId: job.id,
-            kind: "questionnaire",
-            to: job.client.phone,
-            body: `${studio}: Please fill out your questionnaire for ${job.title}: ${portalUrl}`,
-          });
-          if (sms.sent) smsSent += 1;
-        }
 
         await db
           .update(jobs)
           .set({ questionnaireSentAt: new Date(), updatedAt: new Date() })
           .where(eq(jobs.id, job.id));
         questionnaires += 1;
+
+        if (job.client.phone) {
+          try {
+            const sms = await sendSms(db, env, {
+              workspaceId: job.workspaceId,
+              jobId: job.id,
+              kind: "questionnaire",
+              to: job.client.phone,
+              body: `${studio}: Please fill out your questionnaire for ${job.title}: ${portalUrl}`,
+            });
+            if (sms.sent) smsSent += 1;
+          } catch (err) {
+            console.error("Questionnaire SMS failed", { jobId: job.id, err });
+          }
+        }
       }
     }
 
@@ -93,6 +103,7 @@ ${brandedPortalLink(portalUrl, "Open your client portal", brand.accentColor)}`,
           day: "numeric",
           year: "numeric",
         });
+        const safeDueLabel = escapeHtml(dueLabel);
         await sendEmail(db, env, {
           workspaceId: job.workspaceId,
           jobId: job.id,
@@ -102,29 +113,33 @@ ${brandedPortalLink(portalUrl, "Open your client portal", brand.accentColor)}`,
           html: wrapBrandedEmailHtml({
             brand,
             studioName: studio,
-            bodyHtml: `<p style="margin:0 0 12px;">Hi ${job.client.name},</p>
-<p style="margin:0 0 12px;">This is a reminder that your final payment of <strong>${formatCents(finalPayment.amountCents)}</strong>
-is due on ${dueLabel}.</p>
+            bodyHtml: `<p style="margin:0 0 12px;">Hi ${safeClientName},</p>
+<p style="margin:0 0 12px;">This is a reminder that your final payment of <strong>${escapeHtml(formatCents(finalPayment.amountCents))}</strong>
+is due on ${safeDueLabel}.</p>
 ${brandedPortalLink(portalUrl, "Pay in your client portal", brand.accentColor)}`,
           }),
         });
-
-        if (job.client.phone) {
-          const sms = await sendSms(db, env, {
-            workspaceId: job.workspaceId,
-            jobId: job.id,
-            kind: "final_payment_reminder",
-            to: job.client.phone,
-            body: `${studio}: Final payment of ${formatCents(finalPayment.amountCents)} is due ${dueLabel}. Pay here: ${portalUrl}`,
-          });
-          if (sms.sent) smsSent += 1;
-        }
 
         await db
           .update(jobs)
           .set({ finalReminderSentAt: new Date(), updatedAt: new Date() })
           .where(eq(jobs.id, job.id));
         reminders += 1;
+
+        if (job.client.phone) {
+          try {
+            const sms = await sendSms(db, env, {
+              workspaceId: job.workspaceId,
+              jobId: job.id,
+              kind: "final_payment_reminder",
+              to: job.client.phone,
+              body: `${studio}: Final payment of ${formatCents(finalPayment.amountCents)} is due ${dueLabel}. Pay here: ${portalUrl}`,
+            });
+            if (sms.sent) smsSent += 1;
+          } catch (err) {
+            console.error("Final reminder SMS failed", { jobId: job.id, err });
+          }
+        }
       }
     }
   }

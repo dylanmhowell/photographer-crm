@@ -1,6 +1,15 @@
 import type { AppEnv } from "./env";
+import { escapeHtml, timingSafeEqual } from "./security";
 
 const SIGNWELL_API = "https://www.signwell.com/api/v1";
+const DOCUMENT_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const WEBHOOK_MAX_AGE_SECONDS = 300;
+
+export const SIGNWELL_ALLOWED_HOSTS = [
+  "www.signwell.com",
+  "signwell.com",
+  "app.signwell.com",
+] as const;
 
 export type SignWellRecipient = {
   id: string;
@@ -41,14 +50,6 @@ export function isSignWellTestMode(env: AppEnv): boolean {
   }
   // Default to test mode unless explicitly disabled — safer for new deploys.
   return true;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 /** Build an HTML contract file SignWell can convert, with a signature page. */
@@ -108,7 +109,6 @@ export async function createSignWellDocument(
     studioName: string;
     contractBody: string;
     jobId: string;
-    clientToken: string;
     client: { name: string; email: string };
     photographer?: { name: string; email: string } | null;
     redirectUrl: string;
@@ -159,7 +159,6 @@ export async function createSignWellDocument(
     decline_redirect_url: opts.declineRedirectUrl,
     metadata: {
       job_id: opts.jobId,
-      client_token: opts.clientToken,
     },
     custom_requester_name: opts.studioName,
   };
@@ -181,7 +180,14 @@ export async function getSignWellDocument(
   env: AppEnv,
   documentId: string,
 ): Promise<SignWellDocument> {
-  const res = await signwellFetch(env, `/documents/${documentId}`);
+  if (!DOCUMENT_ID_RE.test(documentId)) {
+    throw new Error("Invalid SignWell document id");
+  }
+
+  const res = await signwellFetch(
+    env,
+    `/documents/${encodeURIComponent(documentId)}`,
+  );
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`SignWell get document failed (${res.status}): ${text}`);
@@ -204,7 +210,16 @@ export async function verifySignWellWebhook(
   webhookId: string,
 ): Promise<boolean> {
   const event = payload.event;
-  if (!event?.type || event.time == null || !event.hash) return false;
+  if (!event?.type || typeof event.time !== "number" || !Number.isFinite(event.time) || !event.hash) {
+    return false;
+  }
+
+  // Reject stale or far-future timestamps to mitigate replay attacks.
+  const eventTimeSeconds = event.time > 1e12 ? Math.floor(event.time / 1000) : event.time;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - eventTimeSeconds) > WEBHOOK_MAX_AGE_SECONDS) {
+    return false;
+  }
 
   const expected = await hmacSha256Hex(webhookId, `${event.type}@${event.time}`);
   return timingSafeEqual(expected, event.hash);
@@ -220,14 +235,7 @@ async function hmacSha256Hex(key: string, message: string): Promise<string> {
     ["sign"],
   );
   const sig = await crypto.subtle.sign("HMAC", cryptoKey, enc.encode(message));
-  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let out = 0;
-  for (let i = 0; i < a.length; i++) {
-    out |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return out === 0;
+  return [...new Uint8Array(sig)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }

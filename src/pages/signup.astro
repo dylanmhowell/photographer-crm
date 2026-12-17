@@ -1,11 +1,17 @@
 ---
 import PublicLayout from "../layouts/PublicLayout.astro";
+import { resolveError } from "../lib/notices";
 import { requirePhotographer } from "../lib/request";
+import { isSignupOpen } from "../lib/workspace";
 
-const { user } = await requirePhotographer(Astro);
-if (user) return Astro.redirect("/app");
+const { user, workspace, db, env } = await requirePhotographer(Astro);
+if (user && workspace) return Astro.redirect("/app");
 
-const error = Astro.url.searchParams.get("error");
+if (!(await isSignupOpen(db, env))) {
+  return Astro.redirect("/login?error=signup_closed");
+}
+
+const error = resolveError(Astro.url.searchParams.get("error"));
 ---
 
 <PublicLayout title="Create account · Simple CRM">
@@ -26,11 +32,11 @@ const error = Astro.url.searchParams.get("error");
     <form class="mt-6 grid gap-4" method="POST" action="/api/auth/sign-up">
       <div class="field">
         <label for="name">Your name</label>
-        <input id="name" name="name" type="text" required autocomplete="name" />
+        <input id="name" name="name" type="text" required maxlength="120" autocomplete="name" />
       </div>
       <div class="field">
         <label for="email">Email</label>
-        <input id="email" name="email" type="email" required autocomplete="email" />
+        <input id="email" name="email" type="email" required maxlength="254" autocomplete="email" />
       </div>
       <div class="field">
         <label for="password">Password</label>
@@ -40,6 +46,7 @@ const error = Astro.url.searchParams.get("error");
           type="password"
           required
           minlength="8"
+          maxlength="128"
           autocomplete="new-password"
         />
       </div>

@@ -21,7 +21,17 @@ export type AppEnv = {
   /** When "true" / unset in non-live deploys, creates test-mode docs (not billable) */
   SIGNWELL_TEST_MODE?: string;
   CRON_SECRET?: string;
+  /**
+   * When "true" or "1", allows multiple studio accounts to sign up.
+   * Default (unset / "false"): single-owner mode — sign-up locks once the first workspace exists.
+   */
+  ALLOW_SIGNUP?: string;
 };
+
+export function isMultiStudioSignupEnabled(env: Pick<AppEnv, "ALLOW_SIGNUP">): boolean {
+  const raw = env.ALLOW_SIGNUP?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
 
 function processEnv(): Record<string, string | undefined> {
   try {
@@ -74,5 +84,6 @@ export function readEnv(
     SIGNWELL_WEBHOOK_ID: merged.SIGNWELL_WEBHOOK_ID,
     SIGNWELL_TEST_MODE: merged.SIGNWELL_TEST_MODE,
     CRON_SECRET: merged.CRON_SECRET,
+    ALLOW_SIGNUP: merged.ALLOW_SIGNUP,
   };
 }

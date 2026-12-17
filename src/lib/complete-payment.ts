@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { Db } from "../db";
 import { jobs, payments } from "../db/schema";
 
@@ -21,27 +21,43 @@ export async function completePayment(
     return payment.job;
   }
 
-  await db
+  const now = new Date();
+  const [updated] = await db
     .update(payments)
     .set({
       status: "completed",
-      paidAt: new Date(),
+      paidAt: now,
       providerOrderId: opts.providerOrderId ?? payment.providerOrderId,
       providerCaptureId: opts.providerCaptureId ?? payment.providerCaptureId,
-      updatedAt: new Date(),
+      updatedAt: now,
     })
-    .where(eq(payments.id, payment.id));
+    .where(and(eq(payments.id, payment.id), ne(payments.status, "completed")))
+    .returning();
+
+  if (!updated) {
+    return payment.job;
+  }
 
   // Booking or retainer payment reserves the date.
   const booksDate = payment.kind === "booking" || payment.kind === "retainer";
-  if (booksDate && payment.job.status !== "cancelled" && payment.job.status !== "completed") {
+  if (
+    booksDate &&
+    payment.job.status !== "cancelled" &&
+    payment.job.status !== "completed"
+  ) {
     await db
       .update(jobs)
       .set({
         status: "booked",
-        updatedAt: new Date(),
+        updatedAt: now,
       })
-      .where(and(eq(jobs.id, payment.jobId)));
+      .where(
+        and(
+          eq(jobs.id, payment.jobId),
+          ne(jobs.status, "cancelled"),
+          ne(jobs.status, "completed"),
+        ),
+      );
   }
 
   return payment.job;

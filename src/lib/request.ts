@@ -11,7 +11,7 @@ async function runtimeEnv(): Promise<Partial<AppEnv>> {
   // Local `astro dev` falls back to import.meta.env / process.env via readEnv().
   try {
     const mod = await import(/* @vite-ignore */ "cloudflare:workers");
-    const env = (mod as { env?: Record<string, string | undefined> }).env;
+    const env = (mod as unknown as { env?: Record<string, string | undefined> }).env;
     if (env && typeof env === "object") {
       return env as Partial<AppEnv>;
     }
@@ -35,7 +35,11 @@ export async function requirePhotographer(ctx: Ctx) {
     return { ...app, user: null, workspace: null, session: null } as const;
   }
 
-  const workspace = await ensureWorkspaceForUser(app.db, user);
+  const workspace = await ensureWorkspaceForUser(app.db, user, app.env);
+  if (!workspace) {
+    return { ...app, user, workspace: null, session: { user } } as const;
+  }
+
   return {
     ...app,
     user,
@@ -46,8 +50,14 @@ export async function requirePhotographer(ctx: Ctx) {
 
 export async function requirePhotographerOrRedirect(astro: AstroGlobal) {
   const ctx = await requirePhotographer(astro);
-  if (!ctx.user || !ctx.workspace) {
+  if (!ctx.user) {
     return { redirected: true as const, response: astro.redirect("/login") };
+  }
+  if (!ctx.workspace) {
+    return {
+      redirected: true as const,
+      response: astro.redirect("/login?error=unauthorized_workspace"),
+    };
   }
   return { redirected: false as const, ...ctx };
 }

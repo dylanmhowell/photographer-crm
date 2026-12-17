@@ -1,35 +1,98 @@
 import type { APIRoute } from "astro";
 import { completePayment } from "../../../../../lib/complete-payment";
 import { getJobByClientToken } from "../../../../../lib/jobs";
-import { capturePayPalOrder } from "../../../../../lib/paypal";
+import {
+  capturePayPalOrder,
+  isValidPayPalOrderId,
+} from "../../../../../lib/paypal";
 import { getAppContext } from "../../../../../lib/request";
+import {
+  checkRateLimit,
+  getClientIp,
+  timingSafeEqual,
+} from "../../../../../lib/security";
 
 export const GET: APIRoute = async (context) => {
-  const { db, env } = await getAppContext(context);
   const token = context.params.token!;
+  const safeToken = encodeURIComponent(token);
+
+  const ip = getClientIp(context.request);
+  const rate = checkRateLimit(`portal:paypal-capture:${ip}:${token}`, 15, 10 * 60_000);
+  if (!rate.allowed) {
+    return context.redirect(`/c/${safeToken}?notice=rate_limited`);
+  }
+
+  const { db, env } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
 
+  if (job.status === "cancelled") {
+    return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
+  }
+
   const paymentId = context.url.searchParams.get("paymentId");
   const orderId = context.url.searchParams.get("token"); // PayPal returns token=ORDER_ID
-  if (!paymentId || !orderId) {
-    return context.redirect(`/c/${token}?notice=Missing%20PayPal%20return%20params`);
+  if (!paymentId || !orderId || !isValidPayPalOrderId(orderId)) {
+    return context.redirect(`/c/${safeToken}?notice=payment_missing_params`);
+  }
+
+  // Strictly scope payment lookup to this job (prevents cross-job/cross-payment IDOR).
+  const payment = job.payments.find((p) => p.id === paymentId);
+  if (!payment) {
+    return context.redirect(`/c/${safeToken}?notice=payment_not_found`);
+  }
+  if (payment.status === "completed") {
+    return context.redirect(`/c/${safeToken}?notice=payment_received`);
+  }
+
+  // Ensure the returned PayPal order matches the exact order created for this payment.
+  if (
+    !payment.providerOrderId ||
+    !(await timingSafeEqual(payment.providerOrderId, orderId))
+  ) {
+    console.warn("PayPal capture rejected: orderId mismatch", {
+      jobId: job.id,
+      paymentId: payment.id,
+    });
+    return context.redirect(`/c/${safeToken}?notice=payment_capture_failed`);
   }
 
   try {
-    const captured = await capturePayPalOrder(env, orderId);
-    const captureId =
-      captured.purchase_units?.[0]?.payments?.captures?.[0]?.id ?? captured.id;
+    const captured = await capturePayPalOrder(env, payment.providerOrderId);
+
+    const purchaseUnit = captured.purchase_units?.[0];
+    const capture = purchaseUnit?.payments?.captures?.[0];
+    const expectedValue = (payment.amountCents / 100).toFixed(2);
+    const returnedCustomId = capture?.custom_id ?? purchaseUnit?.custom_id;
+
+    const amountMatches =
+      capture?.amount?.currency_code === "USD" &&
+      capture?.amount?.value === expectedValue;
+    const customIdMatches = !returnedCustomId || returnedCustomId === payment.id;
+    const statusCompleted =
+      captured.status === "COMPLETED" && capture?.status === "COMPLETED";
+
+    if (!statusCompleted || !amountMatches || !customIdMatches || !capture?.id) {
+      console.error("PayPal capture verification failed", {
+        paymentId: payment.id,
+        orderStatus: captured.status,
+        captureStatus: capture?.status,
+        expectedValue,
+        capturedAmount: capture?.amount,
+        customIdMatches,
+      });
+      return context.redirect(`/c/${safeToken}?notice=payment_capture_failed`);
+    }
 
     await completePayment(db, {
-      paymentId,
-      providerOrderId: orderId,
-      providerCaptureId: captureId,
+      paymentId: payment.id,
+      providerOrderId: payment.providerOrderId,
+      providerCaptureId: capture.id,
     });
 
-    return context.redirect(`/c/${token}?notice=Payment%20received%20—%20thank%20you!`);
+    return context.redirect(`/c/${safeToken}?notice=payment_received`);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Capture failed";
-    return context.redirect(`/c/${token}?notice=${encodeURIComponent(message)}`);
+    console.error("PayPal capture error", error);
+    return context.redirect(`/c/${safeToken}?notice=payment_capture_failed`);
   }
 };

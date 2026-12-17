@@ -2,6 +2,7 @@
 import AppLayout from "../../../layouts/AppLayout.astro";
 import { getJobForWorkspace } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
+import { resolveNotice } from "../../../lib/notices";
 import { balanceDueCents, describeSchedule } from "../../../lib/payments-schedule";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { isSignWellConfigured } from "../../../lib/signwell";
@@ -18,9 +19,12 @@ if (!job) {
   return Astro.redirect("/app/jobs");
 }
 
-const portalUrl = new URL(`/c/${job.clientToken}`, env.APP_URL).toString();
+const portalUrl = new URL(
+  `/c/${encodeURIComponent(job.clientToken)}`,
+  env.APP_URL,
+).toString();
 const balance = balanceDueCents(job.packageTotalCents, job.payments);
-const notice = Astro.url.searchParams.get("notice");
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const signwellConfigured = isSignWellConfigured(env);
 const canSignwellCounterSign =
   signwellConfigured &&
@@ -94,7 +98,13 @@ const canSignwellCounterSign =
         <div class="flex flex-wrap gap-2">
           <input class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm" readonly value={portalUrl} />
           <a class="btn btn-secondary" href={portalUrl} target="_blank" rel="noreferrer">Open</a>
+          <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}/rotate-token`}>
+            <button class="btn btn-secondary" type="submit">Regenerate link</button>
+          </form>
         </div>
+        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+          Regenerating immediately revokes the previous client link.
+        </p>
       </div>
 
       <div class="rounded-lg border border-[var(--color-line)] bg-white p-4">

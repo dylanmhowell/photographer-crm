@@ -2,30 +2,69 @@ import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { jobs } from "../../../../db/schema";
 import { getJobByClientToken } from "../../../../lib/jobs";
+import { DEFAULT_QUESTIONNAIRE } from "../../../../lib/payments-schedule";
 import { getAppContext } from "../../../../lib/request";
+import { checkRateLimit, getClientIp } from "../../../../lib/security";
+
+const MAX_ANSWER_LENGTH = 2_000;
 
 export const POST: APIRoute = async (context) => {
-  const { db } = await getAppContext(context);
   const token = context.params.token!;
+  const safeToken = encodeURIComponent(token);
+
+  const ip = getClientIp(context.request);
+  const rate = checkRateLimit(
+    `portal:questionnaire:${ip}:${token}`,
+    10,
+    10 * 60_000,
+  );
+  if (!rate.allowed) {
+    return context.redirect(`/c/${safeToken}?notice=rate_limited`);
+  }
+
+  const { db } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
 
+  if (job.status === "cancelled" || job.status === "completed") {
+    return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
+  }
+
+  if (job.questionnaireCompletedAt) {
+    return context.redirect(
+      `/c/${safeToken}?notice=questionnaire_already_submitted`,
+    );
+  }
+
+  const template = job.package?.questionnaireTemplate ?? DEFAULT_QUESTIONNAIRE;
+  const allowedIds = new Set(template.map((q) => q.id));
+
   const form = await context.request.formData();
-  const answers: Record<string, string> = {};
+  const answers: Record<string, string> = Object.create(null) as Record<
+    string,
+    string
+  >;
+
   for (const [key, value] of form.entries()) {
-    if (typeof value === "string" && value.trim()) {
-      answers[key] = value.trim();
-    }
+    if (!allowedIds.has(key)) continue;
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    answers[key] = trimmed.slice(0, MAX_ANSWER_LENGTH);
+  }
+
+  if (Object.keys(answers).length === 0) {
+    return context.redirect(`/c/${safeToken}?notice=questionnaire_invalid`);
   }
 
   await db
     .update(jobs)
     .set({
-      questionnaireAnswers: answers,
+      questionnaireAnswers: { ...answers },
       questionnaireCompletedAt: new Date(),
       updatedAt: new Date(),
     })
     .where(eq(jobs.id, job.id));
 
-  return context.redirect(`/c/${token}?notice=Questionnaire%20submitted`);
+  return context.redirect(`/c/${safeToken}?notice=questionnaire_submitted`);
 };

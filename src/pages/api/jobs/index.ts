@@ -1,7 +1,19 @@
 import type { APIRoute } from "astro";
+import { z } from "zod";
 import { createJobFromPackage } from "../../../lib/jobs";
 import { dollarsToCents } from "../../../lib/money";
 import { requirePhotographer } from "../../../lib/request";
+
+const createJobSchema = z.object({
+  packageId: z.string().trim().min(1).max(64),
+  clientName: z.string().trim().min(1).max(120),
+  clientEmail: z.string().trim().max(254).pipe(z.email()),
+  secondaryName: z.string().trim().max(120).optional(),
+  phone: z.string().trim().max(40).optional(),
+  notes: z.string().trim().max(5_000).optional(),
+  eventDateRaw: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  override: z.string().trim().max(20).optional(),
+});
 
 export const POST: APIRoute = async (context) => {
   const { user, workspace, db } = await requirePhotographer(context);
@@ -10,22 +22,48 @@ export const POST: APIRoute = async (context) => {
   }
 
   const form = await context.request.formData();
-  const packageId = String(form.get("packageId") ?? "");
-  const clientName = String(form.get("clientName") ?? "").trim();
-  const clientEmail = String(form.get("clientEmail") ?? "").trim();
-  const secondaryName = String(form.get("secondaryName") ?? "").trim() || undefined;
-  const phone = String(form.get("phone") ?? "").trim() || undefined;
-  const notes = String(form.get("notes") ?? "").trim() || undefined;
-  const eventDateRaw = String(form.get("eventDate") ?? "");
-  const override = String(form.get("packageTotalDollars") ?? "").trim();
+  const parsed = createJobSchema.safeParse({
+    packageId: String(form.get("packageId") ?? ""),
+    clientName: String(form.get("clientName") ?? ""),
+    clientEmail: String(form.get("clientEmail") ?? ""),
+    secondaryName: String(form.get("secondaryName") ?? "").trim() || undefined,
+    phone: String(form.get("phone") ?? "").trim() || undefined,
+    notes: String(form.get("notes") ?? "").trim() || undefined,
+    eventDateRaw: String(form.get("eventDate") ?? "").trim(),
+    override: String(form.get("packageTotalDollars") ?? "").trim() || undefined,
+  });
 
-  if (!packageId || !clientName || !clientEmail || !eventDateRaw) {
-    return context.redirect("/app/jobs/new?error=Missing%20required%20fields");
+  if (!parsed.success) {
+    const firstPath = parsed.error.issues[0]?.path[0];
+    if (firstPath === "eventDateRaw") {
+      return context.redirect("/app/jobs/new?error=invalid_date");
+    }
+    return context.redirect("/app/jobs/new?error=missing_fields");
   }
 
-  const eventDate = new Date(`${eventDateRaw}T12:00:00`);
+  const {
+    packageId,
+    clientName,
+    clientEmail,
+    secondaryName,
+    phone,
+    notes,
+    eventDateRaw,
+    override,
+  } = parsed.data;
+
+  const eventDate = new Date(`${eventDateRaw}T12:00:00Z`);
   if (Number.isNaN(eventDate.getTime())) {
-    return context.redirect("/app/jobs/new?error=Invalid%20date");
+    return context.redirect("/app/jobs/new?error=invalid_date");
+  }
+
+  let packageTotalCents: number | undefined;
+  if (override !== undefined) {
+    const dollars = Number(override);
+    if (!Number.isFinite(dollars) || dollars < 0 || dollars > 1_000_000) {
+      return context.redirect("/app/jobs/new?error=invalid_amount");
+    }
+    packageTotalCents = dollarsToCents(dollars);
   }
 
   try {
@@ -38,11 +76,11 @@ export const POST: APIRoute = async (context) => {
       phone,
       notes,
       eventDate,
-      packageTotalCents: override ? dollarsToCents(Number(override)) : undefined,
+      packageTotalCents,
     });
-    return context.redirect(`/app/jobs/${jobId}`);
+    return context.redirect(`/app/jobs/${encodeURIComponent(jobId)}`);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not create job";
-    return context.redirect(`/app/jobs/new?error=${encodeURIComponent(message)}`);
+    console.error("Failed to create job", error);
+    return context.redirect("/app/jobs/new?error=job_create_failed");
   }
 };

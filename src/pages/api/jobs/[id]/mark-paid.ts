@@ -9,16 +9,20 @@ export const POST: APIRoute = async (context) => {
   if (!user || !workspace) return context.redirect("/login");
 
   const jobId = context.params.id!;
+  const safeJobId = encodeURIComponent(jobId);
   const job = await getJobForWorkspace(db, workspace.id, jobId);
   if (!job) return context.redirect("/app/jobs");
+  if (job.status === "cancelled") {
+    return context.redirect(`/app/jobs/${safeJobId}?notice=job_cancelled`);
+  }
 
   const form = await context.request.formData();
   const paymentId = String(form.get("paymentId") ?? "");
   const payment = job.payments.find((p) => p.id === paymentId);
   if (!payment) {
-    return context.redirect(`/app/jobs/${jobId}?notice=Payment%20not%20found`);
+    return context.redirect(`/app/jobs/${safeJobId}?notice=payment_not_found`);
   }
 
-  await completePayment(db, { paymentId });
-  return context.redirect(`/app/jobs/${jobId}?notice=Marked%20paid`);
+  await completePayment(db, { paymentId: payment.id });
+  return context.redirect(`/app/jobs/${safeJobId}?notice=marked_paid`);
 };
