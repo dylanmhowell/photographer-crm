@@ -1,17 +1,22 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { jobs } from "../../../../db/schema";
 import { requirePhotographer } from "../../../../lib/request";
+
+const signatureSchema = z.string().trim().min(1).max(120);
 
 export const POST: APIRoute = async (context) => {
   const { user, workspace, db } = await requirePhotographer(context);
   if (!user || !workspace) return context.redirect("/login");
 
   const jobId = context.params.id!;
+  const safeJobId = encodeURIComponent(jobId);
+
   const form = await context.request.formData();
-  const signatureName = String(form.get("signatureName") ?? "").trim();
-  if (!signatureName) {
-    return context.redirect(`/app/jobs/${jobId}?notice=Signature%20name%20required`);
+  const parsedName = signatureSchema.safeParse(String(form.get("signatureName") ?? ""));
+  if (!parsedName.success) {
+    return context.redirect(`/app/jobs/${safeJobId}?notice=signature_required`);
   }
 
   const job = await db.query.jobs.findFirst({
@@ -20,19 +25,29 @@ export const POST: APIRoute = async (context) => {
   if (!job || !job.clientSignedAt) {
     return context.redirect("/app/jobs");
   }
+  if (job.status === "cancelled") {
+    return context.redirect(`/app/jobs/${safeJobId}?notice=job_cancelled`);
+  }
+  if (job.photographerSignedAt) {
+    return context.redirect(
+      `/app/jobs/${safeJobId}?notice=already_counter_signed`,
+    );
+  }
 
   const nextStatus =
-    job.status === "proposal" || job.status === "lead" ? "contract_signed" : job.status;
+    job.status === "proposal" || job.status === "lead"
+      ? "contract_signed"
+      : job.status;
 
   await db
     .update(jobs)
     .set({
       photographerSignedAt: new Date(),
-      photographerSignatureName: signatureName,
+      photographerSignatureName: parsedName.data,
       status: nextStatus,
       updatedAt: new Date(),
     })
-    .where(eq(jobs.id, jobId));
+    .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspace.id)));
 
-  return context.redirect(`/app/jobs/${jobId}?notice=Counter-signed`);
+  return context.redirect(`/app/jobs/${safeJobId}?notice=counter_signed`);
 };

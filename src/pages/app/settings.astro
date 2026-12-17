@@ -1,5 +1,6 @@
 ---
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import AppLayout from "../../layouts/AppLayout.astro";
 import { workspaces } from "../../db/schema";
 import {
@@ -9,6 +10,8 @@ import {
   normalizeHexColor,
   resolveBrand,
 } from "../../lib/brand";
+import { resolveNotice } from "../../lib/notices";
+import { isValidTimeZone, sanitizePublicHttpsUrl } from "../../lib/security";
 import { isTwilioConfigured } from "../../lib/sms";
 import { isSignWellConfigured } from "../../lib/signwell";
 import { requirePhotographerOrRedirect } from "../../lib/request";
@@ -17,42 +20,76 @@ const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { workspace, db, env } = auth;
-const notice = Astro.url.searchParams.get("notice");
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+
+const settingsSchema = z.object({
+  businessName: z.string().trim().max(120),
+  contactEmail: z.union([
+    z.literal(""),
+    z.string().trim().max(254).pipe(z.email()),
+  ]),
+  timezone: z.string().trim().min(1).max(100),
+  defaultContractBody: z.string().max(50_000),
+  brandLogoUrl: z.string().trim().max(2048),
+  brandAccentColor: z.string().trim().max(20),
+  brandBackgroundColor: z.string().trim().max(20),
+  brandHeadingFont: z.string().trim().max(64),
+  brandBodyFont: z.string().trim().max(64),
+});
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  const businessName = String(form.get("businessName") ?? "").trim();
-  const contactEmail = String(form.get("contactEmail") ?? "").trim();
-  const timezone = String(form.get("timezone") ?? "America/Denver").trim();
-  const defaultContractBody = String(form.get("defaultContractBody") ?? "");
-  const brandLogoUrl = String(form.get("brandLogoUrl") ?? "").trim();
-  const brandAccentColor = normalizeHexColor(String(form.get("brandAccentColor") ?? ""));
-  const brandBackgroundColor = normalizeHexColor(
-    String(form.get("brandBackgroundColor") ?? ""),
-  );
-  const brandHeadingFont = String(form.get("brandHeadingFont") ?? "").trim();
-  const brandBodyFont = String(form.get("brandBodyFont") ?? "").trim();
+  const parsed = settingsSchema.safeParse({
+    businessName: String(form.get("businessName") ?? ""),
+    contactEmail: String(form.get("contactEmail") ?? ""),
+    timezone: String(form.get("timezone") ?? "America/Denver"),
+    defaultContractBody: String(form.get("defaultContractBody") ?? ""),
+    brandLogoUrl: String(form.get("brandLogoUrl") ?? ""),
+    brandAccentColor: String(form.get("brandAccentColor") ?? ""),
+    brandBackgroundColor: String(form.get("brandBackgroundColor") ?? ""),
+    brandHeadingFont: String(form.get("brandHeadingFont") ?? ""),
+    brandBodyFont: String(form.get("brandBodyFont") ?? ""),
+  });
 
-  const headingOk = HEADING_FONTS.some((f) => f.id === brandHeadingFont);
-  const bodyOk = BODY_FONTS.some((f) => f.id === brandBodyFont);
+  if (!parsed.success) {
+    return Astro.redirect("/app/settings?notice=invalid_settings");
+  }
+
+  const data = parsed.data;
+  if (!isValidTimeZone(data.timezone)) {
+    return Astro.redirect("/app/settings?notice=invalid_timezone");
+  }
+
+  let validatedLogoUrl: string | null = null;
+  if (data.brandLogoUrl) {
+    validatedLogoUrl = sanitizePublicHttpsUrl(data.brandLogoUrl);
+    if (!validatedLogoUrl) {
+      return Astro.redirect("/app/settings?notice=invalid_logo_url");
+    }
+  }
+
+  const brandAccentColor = normalizeHexColor(data.brandAccentColor);
+  const brandBackgroundColor = normalizeHexColor(data.brandBackgroundColor);
+  const headingOk = HEADING_FONTS.some((f) => f.id === data.brandHeadingFont);
+  const bodyOk = BODY_FONTS.some((f) => f.id === data.brandBodyFont);
 
   await db
     .update(workspaces)
     .set({
-      businessName: businessName || null,
-      contactEmail: contactEmail || null,
-      timezone,
-      defaultContractBody,
-      brandLogoUrl: brandLogoUrl || null,
+      businessName: data.businessName || null,
+      contactEmail: data.contactEmail || null,
+      timezone: data.timezone,
+      defaultContractBody: data.defaultContractBody,
+      brandLogoUrl: validatedLogoUrl,
       brandAccentColor,
       brandBackgroundColor,
-      brandHeadingFont: headingOk ? brandHeadingFont : null,
-      brandBodyFont: bodyOk ? brandBodyFont : null,
+      brandHeadingFont: headingOk ? data.brandHeadingFont : null,
+      brandBodyFont: bodyOk ? data.brandBodyFont : null,
       updatedAt: new Date(),
     })
     .where(eq(workspaces.id, workspace.id));
 
-  return Astro.redirect("/app/settings?notice=Saved");
+  return Astro.redirect("/app/settings?notice=saved");
 }
 
 const brand = resolveBrand(workspace);

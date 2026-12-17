@@ -1,3 +1,5 @@
+import { escapeHtml, sanitizePublicHttpsUrl } from "./security";
+
 /** Curated Google Fonts for studio branding (client portal + emails). */
 
 export type BrandFont = {
@@ -149,7 +151,7 @@ export function findBodyFont(id: string | null | undefined): BrandFont {
 
 export function resolveBrand(workspace: WorkspaceBrandFields): ResolvedBrand {
   return {
-    logoUrl: workspace.brandLogoUrl?.trim() || null,
+    logoUrl: sanitizePublicHttpsUrl(workspace.brandLogoUrl),
     accentColor: normalizeHexColor(workspace.brandAccentColor) ?? DEFAULT_ACCENT,
     backgroundColor:
       normalizeHexColor(workspace.brandBackgroundColor) ?? DEFAULT_BACKGROUND,
@@ -204,14 +206,6 @@ export function brandedPortalLink(href: string, label: string, accentColor: stri
   return `<p style="margin:24px 0 0;"><a href="${escapeAttr(href)}" style="display:inline-block;background:${accentColor};color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;">${escapeHtml(label)}</a></p>`;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
 function escapeAttr(value: string): string {
-  return escapeHtml(value).replaceAll("'", "&#39;");
+  return escapeHtml(value);
 }

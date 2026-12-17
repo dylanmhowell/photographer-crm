@@ -3,6 +3,7 @@ import { asc, and, eq } from "drizzle-orm";
 import AppLayout from "../../../layouts/AppLayout.astro";
 import { packages } from "../../../db/schema";
 import { formatCents } from "../../../lib/money";
+import { resolveError } from "../../../lib/notices";
 import { describeSchedule } from "../../../lib/payments-schedule";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 
@@ -15,7 +16,7 @@ const pkgs = await db.query.packages.findMany({
   orderBy: [asc(packages.sortOrder)],
 });
 
-const error = Astro.url.searchParams.get("error");
+const error = resolveError(Astro.url.searchParams.get("error"));
 ---
 
 <AppLayout title="New job" workspaceName={workspace.businessName ?? workspace.name}>

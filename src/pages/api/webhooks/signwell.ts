@@ -3,12 +3,29 @@ import { eq } from "drizzle-orm";
 import { jobs } from "../../../db/schema";
 import { getAppContext } from "../../../lib/request";
 import {
+  getSignWellDocument,
+  isSignWellConfigured,
+  type SignWellDocument,
   type SignWellWebhookPayload,
   verifySignWellWebhook,
 } from "../../../lib/signwell";
 
+function isRecipientSigned(doc: SignWellDocument, email: string): boolean {
+  const recipient = doc.recipients?.find(
+    (r) => r.email.toLowerCase() === email.toLowerCase(),
+  );
+  if (!recipient?.status) return false;
+  const status = recipient.status.toLowerCase();
+  return status === "signed" || status === "completed";
+}
+
 export const POST: APIRoute = async (context) => {
   const { db, env } = await getAppContext(context);
+
+  // Fail closed: never process unauthenticated webhooks when SIGNWELL_WEBHOOK_ID is unset.
+  if (!env.SIGNWELL_WEBHOOK_ID) {
+    return new Response("SignWell webhook not configured", { status: 503 });
+  }
 
   let payload: SignWellWebhookPayload;
   try {
@@ -17,61 +34,63 @@ export const POST: APIRoute = async (context) => {
     return new Response("Invalid JSON", { status: 400 });
   }
 
-  if (env.SIGNWELL_WEBHOOK_ID) {
-    const ok = await verifySignWellWebhook(payload, env.SIGNWELL_WEBHOOK_ID);
-    if (!ok) {
-      return new Response("Invalid signature", { status: 401 });
-    }
-  } else {
-    console.warn(
-      "SIGNWELL_WEBHOOK_ID unset — accepting webhook without HMAC verify (dev only)",
-    );
+  const ok = await verifySignWellWebhook(payload, env.SIGNWELL_WEBHOOK_ID);
+  if (!ok) {
+    return new Response("Invalid signature", { status: 401 });
   }
 
   const eventType = payload.event?.type;
-  const doc = payload.data?.object;
-  if (!doc?.id) {
+  const webhookDoc = payload.data?.object;
+  if (!webhookDoc?.id) {
     return new Response("OK", { status: 200 });
   }
 
-  const jobId = doc.metadata?.job_id;
-  const job = jobId
-    ? await db.query.jobs.findFirst({ where: eq(jobs.id, jobId) })
-    : await db.query.jobs.findFirst({
-        where: eq(jobs.signwellDocumentId, doc.id),
-      });
+  // Strictly match by stored signwellDocumentId — never trust unverified metadata.job_id alone.
+  const job = await db.query.jobs.findFirst({
+    where: eq(jobs.signwellDocumentId, webhookDoc.id),
+    with: { client: true, workspace: true },
+  });
 
-  if (!job) {
+  if (!job || job.status === "cancelled") {
     return new Response("OK", { status: 200 });
+  }
+
+  // Because SignWell's webhook HMAC signs only `${type}@${time}` (not the JSON body),
+  // fetch the authoritative document state directly from SignWell's API before mutating state.
+  let doc: SignWellDocument = webhookDoc;
+  if (isSignWellConfigured(env)) {
+    try {
+      doc = await getSignWellDocument(env, job.signwellDocumentId!);
+    } catch (err) {
+      console.error("Failed to verify SignWell document state from API", err);
+      return new Response("Verification error", { status: 502 });
+    }
   }
 
   const related = payload.event?.related_signer;
   const now = new Date();
+  const normalizedDocStatus = doc.status?.toLowerCase() ?? "";
 
   if (eventType === "document_signed" && related?.email) {
-    const client = await db.query.jobs.findFirst({
-      where: eq(jobs.id, job.id),
-      with: { client: true, workspace: true },
-    });
-    if (!client) return new Response("OK", { status: 200 });
-
     const email = related.email.toLowerCase();
-    const isClient = client.client?.email.toLowerCase() === email;
+    const isClient = job.client?.email.toLowerCase() === email;
     const isPhotographer =
-      client.workspace?.contactEmail?.toLowerCase() === email;
+      job.workspace?.contactEmail?.toLowerCase() === email;
+    const confirmedSigned =
+      normalizedDocStatus === "completed" || isRecipientSigned(doc, email);
 
-    if (isClient && !job.clientSignedAt) {
+    if (isClient && confirmedSigned && !job.clientSignedAt) {
       await db
         .update(jobs)
         .set({
           clientSignedAt: now,
-          clientSignatureName: related.name || client.client?.name || "Client",
+          clientSignatureName: related.name || job.client?.name || "Client",
           signwellStatus: doc.status,
           status: job.status === "lead" ? "proposal" : job.status,
           updatedAt: now,
         })
         .where(eq(jobs.id, job.id));
-    } else if (isPhotographer && !job.photographerSignedAt) {
+    } else if (isPhotographer && confirmedSigned && !job.photographerSignedAt) {
       const nextStatus =
         job.status === "proposal" || job.status === "lead"
           ? "contract_signed"
@@ -81,46 +100,43 @@ export const POST: APIRoute = async (context) => {
         .set({
           photographerSignedAt: now,
           photographerSignatureName:
-            related.name || client.workspace?.businessName || "Photographer",
+            related.name || job.workspace?.businessName || "Photographer",
           signwellStatus: doc.status,
           status: nextStatus,
           updatedAt: now,
         })
         .where(eq(jobs.id, job.id));
-    } else {
+    } else if (doc.status) {
       await db
         .update(jobs)
         .set({ signwellStatus: doc.status, updatedAt: now })
         .where(eq(jobs.id, job.id));
     }
-  } else if (eventType === "document_completed") {
-    const full = await db.query.jobs.findFirst({
-      where: eq(jobs.id, job.id),
-      with: { client: true, workspace: true },
-    });
-    if (!full) return new Response("OK", { status: 200 });
-
+  } else if (
+    eventType === "document_completed" &&
+    normalizedDocStatus === "completed"
+  ) {
     const recipientCount = doc.recipients?.length ?? 1;
     const dualParty = recipientCount > 1;
     const nextStatus =
-      dualParty && (full.status === "proposal" || full.status === "lead")
+      dualParty && (job.status === "proposal" || job.status === "lead")
         ? "contract_signed"
-        : full.status === "lead"
+        : job.status === "lead"
           ? "proposal"
-          : full.status;
+          : job.status;
 
     await db
       .update(jobs)
       .set({
-        clientSignedAt: full.clientSignedAt ?? now,
+        clientSignedAt: job.clientSignedAt ?? now,
         clientSignatureName:
-          full.clientSignatureName ?? full.client?.name ?? "Client",
+          job.clientSignatureName ?? job.client?.name ?? "Client",
         ...(dualParty
           ? {
-              photographerSignedAt: full.photographerSignedAt ?? now,
+              photographerSignedAt: job.photographerSignedAt ?? now,
               photographerSignatureName:
-                full.photographerSignatureName ??
-                full.workspace?.businessName ??
+                job.photographerSignatureName ??
+                job.workspace?.businessName ??
                 "Photographer",
             }
           : {}),
@@ -129,7 +145,10 @@ export const POST: APIRoute = async (context) => {
         updatedAt: now,
       })
       .where(eq(jobs.id, job.id));
-  } else if (eventType === "document_declined") {
+  } else if (
+    eventType === "document_declined" &&
+    normalizedDocStatus === "declined"
+  ) {
     await db
       .update(jobs)
       .set({

@@ -13,7 +13,8 @@ type AstroLike = Pick<APIContext, "request" | "cookies" | "url"> | AstroGlobal;
 
 const authContext = new AsyncLocalStorage<RequestContext>();
 
-function createAstroRequestContext(astro: AstroLike): RequestContext {
+function createAstroRequestContext(astro: AstroLike, appUrl: string): RequestContext {
+  const trustedOrigin = new URL(appUrl).origin;
   return {
     getCookies: () => astro.request.headers.get("cookie") ?? "",
     setCookie: (name, value, options: CookieOptions) => {
@@ -30,8 +31,9 @@ function createAstroRequestContext(astro: AstroLike): RequestContext {
     getHeader: (name) => astro.request.headers.get(name),
     getOrigin: () => {
       const origin = astro.request.headers.get("origin");
-      if (origin) return origin;
-      return new URL(astro.request.url).origin;
+      if (origin && origin === trustedOrigin) return origin;
+      const requestOrigin = new URL(astro.request.url).origin;
+      return requestOrigin === trustedOrigin ? requestOrigin : trustedOrigin;
     },
     getFramework: () => "astro",
   };
@@ -58,7 +60,9 @@ export async function withNeonAuthContext<T>(
   fn: (auth: NeonAuthServer) => Promise<T>,
 ): Promise<T> {
   const auth = createNeonAuth(env);
-  return authContext.run(createAstroRequestContext(astro), () => fn(auth));
+  return authContext.run(createAstroRequestContext(astro, env.APP_URL), () =>
+    fn(auth),
+  );
 }
 
 export function proxyNeonAuthRequest(

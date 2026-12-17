@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db";
 import { packages, workspaces } from "../db/schema";
+import { type AppEnv, isMultiStudioSignupEnabled } from "./env";
 import { createId } from "./id";
 import {
   DEFAULT_CONTRACT,
@@ -21,9 +22,23 @@ function slugify(input: string): string {
     .slice(0, 48);
 }
 
+export async function isSignupOpen(
+  db: Db,
+  env: Pick<AppEnv, "ALLOW_SIGNUP">,
+): Promise<boolean> {
+  if (isMultiStudioSignupEnabled(env)) {
+    return true;
+  }
+  const existing = await db.query.workspaces.findFirst({
+    columns: { id: true },
+  });
+  return !existing;
+}
+
 export async function ensureWorkspaceForUser(
   db: Db,
   user: { id: string; name: string; email?: string },
+  env?: Pick<AppEnv, "ALLOW_SIGNUP">,
 ) {
   const existing = await db.query.workspaces.findFirst({
     where: eq(workspaces.ownerUserId, user.id),
@@ -39,6 +54,11 @@ export async function ensureWorkspaceForUser(
       return updated ?? existing;
     }
     return existing;
+  }
+
+  // Single-owner mode: refuse to provision a second studio workspace once one exists.
+  if (env && !(await isSignupOpen(db, env))) {
+    return null;
   }
 
   const baseSlug = slugify(user.name) || "studio";

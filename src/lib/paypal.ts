@@ -1,5 +1,17 @@
 import type { AppEnv } from "./env";
 
+export const PAYPAL_ALLOWED_HOSTS = [
+  "www.paypal.com",
+  "www.sandbox.paypal.com",
+  "paypal.com",
+] as const;
+
+const ORDER_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+export function isValidPayPalOrderId(orderId: string): boolean {
+  return ORDER_ID_RE.test(orderId);
+}
+
 function paypalBase(mode: AppEnv["PAYPAL_MODE"]) {
   return mode === "live"
     ? "https://api-m.paypal.com"
@@ -39,6 +51,10 @@ export async function createPayPalOrder(
     customId: string;
   },
 ) {
+  if (!Number.isInteger(opts.amountCents) || opts.amountCents <= 0) {
+    throw new Error("Invalid payment amount");
+  }
+
   const token = await getPayPalAccessToken(env);
   const res = await fetch(`${paypalBase(env.PAYPAL_MODE)}/v2/checkout/orders`, {
     method: "POST",
@@ -51,7 +67,7 @@ export async function createPayPalOrder(
       purchase_units: [
         {
           custom_id: opts.customId,
-          description: opts.description,
+          description: opts.description.slice(0, 127),
           amount: {
             currency_code: "USD",
             value: (opts.amountCents / 100).toFixed(2),
@@ -68,7 +84,7 @@ export async function createPayPalOrder(
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`PayPal order failed: ${text}`);
+    throw new Error(`PayPal order failed (${res.status}): ${text}`);
   }
 
   return (await res.json()) as {
@@ -77,10 +93,38 @@ export async function createPayPalOrder(
   };
 }
 
-export async function capturePayPalOrder(env: AppEnv, orderId: string) {
+export type PayPalCaptureItem = {
+  id: string;
+  status?: string;
+  custom_id?: string;
+  amount?: {
+    currency_code?: string;
+    value?: string;
+  };
+};
+
+export type PayPalCaptureResponse = {
+  id: string;
+  status: string;
+  purchase_units?: {
+    custom_id?: string;
+    payments?: {
+      captures?: PayPalCaptureItem[];
+    };
+  }[];
+};
+
+export async function capturePayPalOrder(
+  env: AppEnv,
+  orderId: string,
+): Promise<PayPalCaptureResponse> {
+  if (!isValidPayPalOrderId(orderId)) {
+    throw new Error("Invalid PayPal order id");
+  }
+
   const token = await getPayPalAccessToken(env);
   const res = await fetch(
-    `${paypalBase(env.PAYPAL_MODE)}/v2/checkout/orders/${orderId}/capture`,
+    `${paypalBase(env.PAYPAL_MODE)}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
     {
       method: "POST",
       headers: {
@@ -92,14 +136,8 @@ export async function capturePayPalOrder(env: AppEnv, orderId: string) {
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`PayPal capture failed: ${text}`);
+    throw new Error(`PayPal capture failed (${res.status}): ${text}`);
   }
 
-  return (await res.json()) as {
-    id: string;
-    status: string;
-    purchase_units?: {
-      payments?: { captures?: { id: string }[] };
-    }[];
-  };
+  return (await res.json()) as PayPalCaptureResponse;
 }

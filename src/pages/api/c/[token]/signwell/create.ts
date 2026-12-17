@@ -4,41 +4,58 @@ import { jobs } from "../../../../../db/schema";
 import { getJobByClientToken } from "../../../../../lib/jobs";
 import { getAppContext } from "../../../../../lib/request";
 import {
+  checkRateLimit,
+  getClientIp,
+  isAllowedRedirectUrl,
+} from "../../../../../lib/security";
+import {
   createSignWellDocument,
   getSignWellDocument,
   isSignWellConfigured,
   recipientSigningUrl,
+  SIGNWELL_ALLOWED_HOSTS,
 } from "../../../../../lib/signwell";
 
 export const POST: APIRoute = async (context) => {
-  const { db, env } = await getAppContext(context);
   const token = context.params.token!;
+  const safeToken = encodeURIComponent(token);
+
+  const ip = getClientIp(context.request);
+  const rate = checkRateLimit(`portal:signwell:${ip}:${token}`, 10, 10 * 60_000);
+  if (!rate.allowed) {
+    return context.redirect(`/c/${safeToken}?notice=rate_limited`);
+  }
+
+  const { db, env } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
 
   if (!job || !job.workspace || !job.client) {
     return new Response("Not found", { status: 404 });
   }
 
+  if (job.status === "cancelled" || job.status === "completed") {
+    return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
+  }
+
   if (job.clientSignedAt) {
-    return context.redirect(`/c/${token}?notice=Contract%20already%20signed`);
+    return context.redirect(`/c/${safeToken}?notice=contract_already_signed`);
   }
 
   if (!isSignWellConfigured(env)) {
-    return context.redirect(`/c/${token}?notice=E-sign%20is%20not%20configured`);
+    return context.redirect(`/c/${safeToken}?notice=signwell_not_configured`);
   }
 
   if (!job.contractBody?.trim()) {
-    return context.redirect(`/c/${token}?notice=Contract%20is%20empty`);
+    return context.redirect(`/c/${safeToken}?notice=contract_empty`);
   }
 
-  const studioName =
-    job.workspace.businessName?.trim() || job.workspace.name;
+  const studioName = job.workspace.businessName?.trim() || job.workspace.name;
   const redirectUrl = new URL(
-    `/c/${token}?notice=Thanks%20—%20signature%20received`,
+    `/c/${safeToken}?notice=signwell_received`,
     env.APP_URL,
   ).toString();
   const declineRedirectUrl = new URL(
-    `/c/${token}?notice=Signing%20declined`,
+    `/c/${safeToken}?notice=signwell_declined`,
     env.APP_URL,
   ).toString();
 
@@ -68,7 +85,6 @@ export const POST: APIRoute = async (context) => {
         studioName,
         contractBody: job.contractBody,
         jobId: job.id,
-        clientToken: token,
         client: {
           name: job.client.name,
           email: job.client.email,
@@ -91,17 +107,13 @@ export const POST: APIRoute = async (context) => {
         .where(eq(jobs.id, job.id));
     }
 
-    if (!signingUrl) {
-      return context.redirect(
-        `/c/${token}?notice=Could%20not%20open%20signing%20page`,
-      );
+    if (!signingUrl || !isAllowedRedirectUrl(signingUrl, SIGNWELL_ALLOWED_HOSTS)) {
+      return context.redirect(`/c/${safeToken}?notice=signwell_open_failed`);
     }
 
     return context.redirect(signingUrl);
   } catch (err) {
     console.error("SignWell create failed", err);
-    return context.redirect(
-      `/c/${token}?notice=SignWell%20error%20—%20try%20again%20or%20type%20your%20name`,
-    );
+    return context.redirect(`/c/${safeToken}?notice=signwell_error`);
   }
 };

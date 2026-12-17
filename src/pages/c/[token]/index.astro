@@ -7,13 +7,19 @@ import {
 } from "../../../lib/brand";
 import { getJobByClientToken } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
-import { describeSchedule, nextOpenPayment } from "../../../lib/payments-schedule";
+import { resolveNotice } from "../../../lib/notices";
+import {
+  DEFAULT_QUESTIONNAIRE,
+  describeSchedule,
+  nextOpenPayment,
+} from "../../../lib/payments-schedule";
 import { getAppContext } from "../../../lib/request";
 import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusLabel } from "../../../lib/status";
 
 const { db, env } = await getAppContext(Astro);
 const token = Astro.params.token!;
+const safeToken = encodeURIComponent(token);
 const job = await getJobByClientToken(db, token);
 
 if (!job || !job.workspace) {
@@ -24,19 +30,16 @@ const workspace = job.workspace;
 const brand = resolveBrand(workspace);
 const studioName = workspace.businessName ?? workspace.name;
 const openPayment = nextOpenPayment(job.payments);
+const isCancelled = job.status === "cancelled";
 const questionnaire =
-  job.package?.questionnaireTemplate ??
-  [
-    { id: "arrival", label: "Preferred arrival / start time", type: "text" as const },
-    { id: "location", label: "Primary location / address", type: "textarea" as const },
-    { id: "must_have", label: "Must-have shots or moments", type: "textarea" as const },
-  ];
+  job.package?.questionnaireTemplate ?? DEFAULT_QUESTIONNAIRE;
 
 const showQuestionnaire =
+  !isCancelled &&
   Boolean(job.automations.questionnaireDaysBefore) &&
   (job.status === "booked" || job.questionnaireSentAt || job.questionnaireCompletedAt);
 
-const notice = Astro.url.searchParams.get("notice");
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET);
 const signwellConfigured = isSignWellConfigured(env);
 ---
@@ -111,9 +114,13 @@ const signwellConfigured = isSignWellConfigured(env);
               Signed by {job.clientSignatureName} on {job.clientSignedAt.toLocaleString()}
               {job.signwellDocumentId ? " via SignWell" : ""}
             </p>
+          ) : isCancelled ? (
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              This proposal has been cancelled and can no longer be signed.
+            </p>
           ) : signwellConfigured ? (
             <div class="grid gap-3">
-              <form method="POST" action={`/api/c/${token}/signwell/create`}>
+              <form method="POST" action={`/api/c/${safeToken}/signwell/create`}>
                 <button class="btn btn-primary w-fit" type="submit">
                   Sign with SignWell
                 </button>
@@ -122,20 +129,20 @@ const signwellConfigured = isSignWellConfigured(env);
                 <summary class="cursor-pointer font-medium text-[var(--color-ink)]">
                   Or type your name instead
                 </summary>
-                <form class="mt-3 grid gap-3" method="POST" action={`/api/c/${token}/sign`}>
+                <form class="mt-3 grid gap-3" method="POST" action={`/api/c/${safeToken}/sign`}>
                   <div class="field">
                     <label for="signatureName">Type your full name to sign</label>
-                    <input id="signatureName" name="signatureName" required />
+                    <input id="signatureName" name="signatureName" maxlength="120" required />
                   </div>
                   <button class="btn btn-secondary w-fit" type="submit">Sign contract</button>
                 </form>
               </details>
             </div>
           ) : (
-            <form class="grid gap-3" method="POST" action={`/api/c/${token}/sign`}>
+            <form class="grid gap-3" method="POST" action={`/api/c/${safeToken}/sign`}>
               <div class="field">
                 <label for="signatureName">Type your full name to sign</label>
-                <input id="signatureName" name="signatureName" required />
+                <input id="signatureName" name="signatureName" maxlength="120" required />
               </div>
               <button class="btn btn-primary w-fit" type="submit">Sign contract</button>
             </form>
@@ -146,7 +153,11 @@ const signwellConfigured = isSignWellConfigured(env);
       <section class="panel mt-4 space-y-4">
         <h2 class="text-lg font-semibold">Payment</h2>
         {
-          openPayment ? (
+          isCancelled ? (
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Payments are disabled because this job was cancelled.
+            </p>
+          ) : openPayment ? (
             <>
               <p>
                 <span class="capitalize font-semibold">{openPayment.kind}</span>
@@ -154,7 +165,7 @@ const signwellConfigured = isSignWellConfigured(env);
                 due: {formatCents(openPayment.amountCents)}
               </p>
               {paypalConfigured ? (
-                <form method="POST" action={`/api/c/${token}/paypal/create-order`}>
+                <form method="POST" action={`/api/c/${safeToken}/paypal/create-order`}>
                   <input type="hidden" name="paymentId" value={openPayment.id} />
                   <button class="btn btn-primary" type="submit">
                     Pay with PayPal
@@ -198,14 +209,14 @@ const signwellConfigured = isSignWellConfigured(env);
             {job.questionnaireCompletedAt ? (
               <p class="text-sm text-[var(--color-ink-muted)]">Thanks — your answers were received.</p>
             ) : (
-              <form class="grid gap-4" method="POST" action={`/api/c/${token}/questionnaire`}>
+              <form class="grid gap-4" method="POST" action={`/api/c/${safeToken}/questionnaire`}>
                 {questionnaire.map((q) => (
                   <div class="field">
                     <label for={q.id}>{q.label}</label>
                     {q.type === "textarea" ? (
-                      <textarea id={q.id} name={q.id} rows="3" required />
+                      <textarea id={q.id} name={q.id} rows="3" maxlength="2000" required />
                     ) : (
-                      <input id={q.id} name={q.id} required />
+                      <input id={q.id} name={q.id} maxlength="2000" required />
                     )}
                   </div>
                 ))}

@@ -1,14 +1,25 @@
 import type { APIRoute } from "astro";
 import { runDailyAutomations } from "../../../lib/automations";
 import { getAppContext } from "../../../lib/request";
+import { timingSafeEqual } from "../../../lib/security";
 
-export const GET: APIRoute = async (context) => {
+async function handleCron(context: Parameters<APIRoute>[0]) {
   const { db, env } = await getAppContext(context);
-  const secret = context.request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  if (!env.CRON_SECRET || secret !== env.CRON_SECRET) {
+  const authHeader = context.request.headers.get("authorization") ?? "";
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const providedSecret = match?.[1]?.trim();
+
+  if (
+    !env.CRON_SECRET ||
+    !providedSecret ||
+    !(await timingSafeEqual(providedSecret, env.CRON_SECRET))
+  ) {
     return new Response("Unauthorized", { status: 401 });
   }
 
   const result = await runDailyAutomations(db, env);
   return Response.json({ ok: true, ...result });
-};
+}
+
+export const POST: APIRoute = handleCron;
+export const GET: APIRoute = handleCron;

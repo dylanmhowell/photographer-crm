@@ -1,0 +1,70 @@
+/**
+ * Allowlisted UI notice and error codes for redirect query params.
+ * Prevents arbitrary spoofed banners via crafted `?notice=` or `?error=` links.
+ */
+
+export const NOTICE_MESSAGES = {
+  saved: "Settings saved.",
+  invalid_timezone: "Please enter a valid IANA timezone (e.g. America/Denver).",
+  invalid_logo_url: "Logo URL must be a valid public https:// URL.",
+  invalid_settings: "Please check your settings and try again.",
+  signature_required: "Please type your full name to sign.",
+  contract_signed: "Contract signed.",
+  contract_already_signed: "Contract is already signed.",
+  contract_empty: "Contract body is empty.",
+  counter_signed: "Contract counter-signed.",
+  already_counter_signed: "Contract is already counter-signed.",
+  job_cancelled: "This job has been cancelled.",
+  payment_not_found: "Payment not found.",
+  payment_cancelled: "Payment was cancelled.",
+  payment_received: "Payment received — thank you!",
+  payment_error: "Unable to start PayPal checkout. Please try again or contact the studio.",
+  payment_capture_failed: "Unable to verify your PayPal payment. Please contact the studio.",
+  payment_missing_params: "Missing PayPal return parameters.",
+  marked_paid: "Payment marked as paid.",
+  questionnaire_submitted: "Questionnaire submitted — thank you!",
+  questionnaire_already_submitted: "Questionnaire was already submitted.",
+  questionnaire_invalid: "Please answer at least one questionnaire field.",
+  signwell_not_configured: "E-sign is not configured.",
+  signwell_no_document: "No SignWell document has been created for this job yet.",
+  signwell_missing_contact_email: "Set a studio contact email in Settings first.",
+  signwell_no_signing_link: "No SignWell signing link was found for your email.",
+  signwell_open_failed: "Could not open the signing page. Please try again.",
+  signwell_error: "E-sign error — try again or use typed-name signing.",
+  signwell_received: "Thanks — your signature was received.",
+  signwell_declined: "Contract signing was declined.",
+  link_rotated: "Client portal link regenerated. Share the new link with your client.",
+  rate_limited: "Too many requests. Please wait a moment and try again.",
+} as const;
+
+export type NoticeCode = keyof typeof NOTICE_MESSAGES;
+
+export const ERROR_MESSAGES = {
+  invalid_credentials: "Invalid email or password.",
+  signup_closed:
+    "Account registration is closed on this studio instance. Sign in with the studio owner account.",
+  signup_failed: "Could not create account. Please check your details and try again.",
+  rate_limited: "Too many attempts. Please wait a few minutes and try again.",
+  missing_fields: "Please fill out all required fields.",
+  invalid_date: "Please choose a valid event date.",
+  invalid_amount: "Please enter a valid non-negative package total.",
+  job_create_failed: "Could not create job. Please check your inputs and try again.",
+  unauthorized_workspace:
+    "This account does not have access to this studio instance.",
+} as const;
+
+export type ErrorCode = keyof typeof ERROR_MESSAGES;
+
+export function resolveNotice(code: string | null): string | null {
+  if (!code) return null;
+  return Object.prototype.hasOwnProperty.call(NOTICE_MESSAGES, code)
+    ? NOTICE_MESSAGES[code as NoticeCode]
+    : null;
+}
+
+export function resolveError(code: string | null): string | null {
+  if (!code) return null;
+  return Object.prototype.hasOwnProperty.call(ERROR_MESSAGES, code)
+    ? ERROR_MESSAGES[code as ErrorCode]
+    : null;
+}

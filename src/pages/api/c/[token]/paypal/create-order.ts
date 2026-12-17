@@ -1,21 +1,43 @@
 import type { APIRoute } from "astro";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { payments } from "../../../../../db/schema";
 import { getJobByClientToken } from "../../../../../lib/jobs";
-import { createPayPalOrder } from "../../../../../lib/paypal";
+import {
+  createPayPalOrder,
+  PAYPAL_ALLOWED_HOSTS,
+} from "../../../../../lib/paypal";
 import { getAppContext } from "../../../../../lib/request";
+import {
+  checkRateLimit,
+  getClientIp,
+  isAllowedRedirectUrl,
+} from "../../../../../lib/security";
 
 export const POST: APIRoute = async (context) => {
-  const { db, env } = await getAppContext(context);
   const token = context.params.token!;
+  const safeToken = encodeURIComponent(token);
+
+  const ip = getClientIp(context.request);
+  const rate = checkRateLimit(`portal:paypal-create:${ip}:${token}`, 10, 10 * 60_000);
+  if (!rate.allowed) {
+    return context.redirect(`/c/${safeToken}?notice=rate_limited`);
+  }
+
+  const { db, env } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
 
+  if (job.status === "cancelled" || job.status === "completed") {
+    return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
+  }
+
   const form = await context.request.formData();
   const paymentId = String(form.get("paymentId") ?? "");
-  const payment = job.payments.find((p) => p.id === paymentId && p.status !== "completed");
+  const payment = job.payments.find(
+    (p) => p.id === paymentId && p.status !== "completed" && p.amountCents > 0,
+  );
   if (!payment) {
-    return context.redirect(`/c/${token}?notice=Payment%20not%20found`);
+    return context.redirect(`/c/${safeToken}?notice=payment_not_found`);
   }
 
   try {
@@ -24,22 +46,27 @@ export const POST: APIRoute = async (context) => {
       description: `${job.title} — ${payment.kind}`,
       customId: payment.id,
       returnUrl: new URL(
-        `/api/c/${token}/paypal/capture?paymentId=${payment.id}`,
+        `/api/c/${safeToken}/paypal/capture?paymentId=${encodeURIComponent(payment.id)}`,
         env.APP_URL,
       ).toString(),
-      cancelUrl: new URL(`/c/${token}?notice=Payment%20cancelled`, env.APP_URL).toString(),
+      cancelUrl: new URL(
+        `/c/${safeToken}?notice=payment_cancelled`,
+        env.APP_URL,
+      ).toString(),
     });
 
     await db
       .update(payments)
       .set({ providerOrderId: order.id, updatedAt: new Date() })
-      .where(eq(payments.id, payment.id));
+      .where(and(eq(payments.id, payment.id), eq(payments.jobId, job.id)));
 
     const approve = order.links.find((l) => l.rel === "approve")?.href;
-    if (!approve) throw new Error("Missing PayPal approve link");
+    if (!approve || !isAllowedRedirectUrl(approve, PAYPAL_ALLOWED_HOSTS)) {
+      throw new Error("Invalid or missing PayPal approve link");
+    }
     return context.redirect(approve);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "PayPal error";
-    return context.redirect(`/c/${token}?notice=${encodeURIComponent(message)}`);
+    console.error("PayPal create-order failed", error);
+    return context.redirect(`/c/${safeToken}?notice=payment_error`);
   }
 };
