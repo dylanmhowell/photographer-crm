@@ -1,0 +1,9 @@
+---
+try {
+  const { requirePhotographer } = await import("../lib/request");
+  const { user } = await requirePhotographer(Astro);
+  return Astro.redirect(user ? "/app" : "/login");
+} catch {
+  return Astro.redirect("/login");
+}
+---

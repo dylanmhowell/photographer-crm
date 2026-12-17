@@ -1,0 +1,62 @@
+export type AppEnv = {
+  DATABASE_URL: string;
+  DATABASE_URL_UNPOOLED?: string;
+  NEON_AUTH_BASE_URL: string;
+  NEON_AUTH_COOKIE_SECRET: string;
+  NEON_AUTH_JWKS_URL?: string;
+  APP_URL: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  PAYPAL_CLIENT_ID?: string;
+  PAYPAL_CLIENT_SECRET?: string;
+  PAYPAL_MODE?: "sandbox" | "live";
+  CRON_SECRET?: string;
+};
+
+function processEnv(): Record<string, string | undefined> {
+  try {
+    return typeof process !== "undefined"
+      ? (process.env as Record<string, string | undefined>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function readEnv(
+  runtimeEnv?: Partial<AppEnv> | Record<string, string | undefined>,
+): AppEnv {
+  const merged = {
+    ...(import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env,
+    ...processEnv(),
+    ...runtimeEnv,
+  } as Record<string, string | undefined>;
+
+  const databaseUrl = merged.DATABASE_URL;
+  const authBaseUrl = merged.NEON_AUTH_BASE_URL;
+  const cookieSecret = merged.NEON_AUTH_COOKIE_SECRET;
+  const appUrl =
+    merged.APP_URL ?? merged.PUBLIC_APP_URL ?? merged.BETTER_AUTH_URL;
+
+  if (!databaseUrl) throw new Error("DATABASE_URL is required");
+  if (!authBaseUrl) throw new Error("NEON_AUTH_BASE_URL is required");
+  if (!cookieSecret || cookieSecret.length < 32) {
+    throw new Error("NEON_AUTH_COOKIE_SECRET is required (32+ chars)");
+  }
+  if (!appUrl) throw new Error("APP_URL (or PUBLIC_APP_URL) is required");
+
+  return {
+    DATABASE_URL: databaseUrl,
+    DATABASE_URL_UNPOOLED: merged.DATABASE_URL_UNPOOLED,
+    NEON_AUTH_BASE_URL: authBaseUrl,
+    NEON_AUTH_COOKIE_SECRET: cookieSecret,
+    NEON_AUTH_JWKS_URL: merged.NEON_AUTH_JWKS_URL,
+    APP_URL: appUrl,
+    RESEND_API_KEY: merged.RESEND_API_KEY,
+    EMAIL_FROM: merged.EMAIL_FROM ?? "Simple CRM <onboarding@resend.dev>",
+    PAYPAL_CLIENT_ID: merged.PAYPAL_CLIENT_ID,
+    PAYPAL_CLIENT_SECRET: merged.PAYPAL_CLIENT_SECRET,
+    PAYPAL_MODE: (merged.PAYPAL_MODE as "sandbox" | "live" | undefined) ?? "sandbox",
+    CRON_SECRET: merged.CRON_SECRET,
+  };
+}

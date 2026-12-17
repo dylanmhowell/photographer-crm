@@ -1,0 +1,72 @@
+---
+import { eq } from "drizzle-orm";
+import AppLayout from "../../layouts/AppLayout.astro";
+import { workspaces } from "../../db/schema";
+import { requirePhotographerOrRedirect } from "../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace, db } = auth;
+const notice = Astro.url.searchParams.get("notice");
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const businessName = String(form.get("businessName") ?? "").trim();
+  const timezone = String(form.get("timezone") ?? "America/Denver").trim();
+  const defaultContractBody = String(form.get("defaultContractBody") ?? "");
+
+  await db
+    .update(workspaces)
+    .set({
+      businessName: businessName || null,
+      timezone,
+      defaultContractBody,
+      updatedAt: new Date(),
+    })
+    .where(eq(workspaces.id, workspace.id));
+
+  return Astro.redirect("/app/settings?notice=Saved");
+}
+---
+
+<AppLayout title="Settings" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8">
+    <h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Studio details and the default contract template. PayPal and email use environment variables.
+    </p>
+  </div>
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+
+  <form class="panel grid max-w-2xl gap-5" method="POST">
+    <div class="field">
+      <label for="businessName">Business name</label>
+      <input
+        id="businessName"
+        name="businessName"
+        value={workspace.businessName ?? ""}
+      />
+    </div>
+    <div class="field">
+      <label for="timezone">Timezone</label>
+      <input id="timezone" name="timezone" value={workspace.timezone} />
+    </div>
+    <div class="field">
+      <label for="defaultContractBody">Default contract</label>
+      <textarea id="defaultContractBody" name="defaultContractBody" rows="14"
+        >{workspace.defaultContractBody ?? ""}</textarea
+      >
+      <p class="text-xs text-[var(--color-ink-muted)]">
+        Merge fields: {"{{businessName}}"}, {"{{clientName}}"}, {"{{eventDate}}"}, {"{{packageName}}"},
+        {"{{packageTotal}}"}, {"{{paymentTerms}}"}
+      </p>
+    </div>
+    <button class="btn btn-primary w-fit" type="submit">Save settings</button>
+  </form>
+</AppLayout>

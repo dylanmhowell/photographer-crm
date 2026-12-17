@@ -1,0 +1,136 @@
+---
+import { and, eq, ne } from "drizzle-orm";
+import AppLayout from "../../layouts/AppLayout.astro";
+import { jobs, payments } from "../../db/schema";
+import { formatCents } from "../../lib/money";
+import { requirePhotographerOrRedirect } from "../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+
+const [allPayments, openJobs] = await Promise.all([
+  db.query.payments.findMany({
+    where: and(eq(payments.workspaceId, workspace.id), eq(payments.status, "completed")),
+  }),
+  db.query.jobs.findMany({
+    where: and(eq(jobs.workspaceId, workspace.id), ne(jobs.status, "cancelled")),
+    with: { payments: true },
+  }),
+]);
+
+type MonthBucket = { key: string; label: string; received: number; expected: number };
+
+const buckets = new Map<string, MonthBucket>();
+
+function bucketFor(date: Date): MonthBucket {
+  const key = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+  let bucket = buckets.get(key);
+  if (!bucket) {
+    bucket = {
+      key,
+      label: date.toLocaleDateString("en-US", {
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }),
+      received: 0,
+      expected: 0,
+    };
+    buckets.set(key, bucket);
+  }
+  return bucket;
+}
+
+for (const payment of allPayments) {
+  const when = payment.paidAt ?? payment.updatedAt;
+  bucketFor(when).received += payment.amountCents;
+}
+
+for (const job of openJobs) {
+  for (const payment of job.payments) {
+    if (payment.status === "completed") continue;
+    const when = payment.dueAt ?? job.eventDate;
+    bucketFor(when).expected += payment.amountCents;
+  }
+}
+
+const now = new Date();
+const chart: MonthBucket[] = [];
+for (let i = -2; i <= 5; i++) {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1));
+  const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  chart.push(
+    buckets.get(key) ?? {
+      key,
+      label: d.toLocaleDateString("en-US", {
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }),
+      received: 0,
+      expected: 0,
+    },
+  );
+}
+
+const maxValue = Math.max(1, ...chart.flatMap((b) => [b.received, b.expected]));
+const totalReceived = allPayments.reduce((s, p) => s + p.amountCents, 0);
+const totalExpected = chart.reduce((s, b) => s + b.expected, 0);
+---
+
+<AppLayout title="Reports" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8">
+    <h1 class="font-display text-3xl font-semibold tracking-tight">Income</h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Cash received vs expected from booked and open jobs.
+    </p>
+  </div>
+
+  <div class="mb-6 grid gap-4 sm:grid-cols-2">
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Received (all time)</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{formatCents(totalReceived)}</p>
+    </div>
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Expected (next months)</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{formatCents(totalExpected)}</p>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="mb-4 flex flex-wrap gap-4 text-sm">
+      <span class="inline-flex items-center gap-2 font-semibold">
+        <span class="h-3 w-3 rounded-sm bg-[var(--color-accent)]"></span> Received
+      </span>
+      <span class="inline-flex items-center gap-2 font-semibold">
+        <span class="h-3 w-3 rounded-sm bg-amber-500/80"></span> Expected
+      </span>
+    </div>
+
+    <div class="grid grid-cols-8 items-end gap-3" style={`height: 16rem`}>
+      {
+        chart.map((bucket) => (
+          <div class="flex h-full flex-col justify-end gap-2">
+            <div class="flex flex-1 items-end justify-center gap-1">
+              <div
+                class="w-3 rounded-t bg-[var(--color-accent)]"
+                style={`height: ${(bucket.received / maxValue) * 100}%`}
+                title={`Received ${formatCents(bucket.received)}`}
+              />
+              <div
+                class="w-3 rounded-t bg-amber-500/80"
+                style={`height: ${(bucket.expected / maxValue) * 100}%`}
+                title={`Expected ${formatCents(bucket.expected)}`}
+              />
+            </div>
+            <div class="text-center text-[0.7rem] font-semibold text-[var(--color-ink-muted)]">
+              {bucket.label}
+            </div>
+          </div>
+        ))
+      }
+    </div>
+  </section>
+</AppLayout>

@@ -1,0 +1,86 @@
+---
+import "../styles/global.css";
+
+type Props = {
+  title?: string;
+  workspaceName?: string;
+};
+
+const { title = "Simple CRM", workspaceName } = Astro.props;
+const path = Astro.url.pathname;
+
+const links = [
+  { href: "/app", label: "Dashboard" },
+  { href: "/app/jobs", label: "Jobs" },
+  { href: "/app/calendar", label: "Calendar" },
+  { href: "/app/packages", label: "Packages" },
+  { href: "/app/reports", label: "Reports" },
+  { href: "/app/settings", label: "Settings" },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Source+Sans+3:wght@400;550;650;700&display=swap"
+      rel="stylesheet"
+    />
+    <title>{title} · Simple CRM</title>
+  </head>
+  <body>
+    <div class="mx-auto flex min-h-screen max-w-6xl flex-col px-4 pb-10 pt-5 sm:px-6">
+      <header class="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <a href="/app" class="font-display text-2xl font-semibold tracking-tight"
+            >Simple CRM</a
+          >
+          {
+            workspaceName && (
+              <p class="text-sm text-[var(--color-ink-muted)]">{workspaceName}</p>
+            )
+          }
+        </div>
+        <nav class="flex flex-wrap items-center gap-1">
+          {
+            links.map((link) => {
+              const active =
+                link.href === "/app"
+                  ? path === "/app"
+                  : path === link.href || path.startsWith(`${link.href}/`);
+              return (
+                <a
+                  href={link.href}
+                  class:list={[
+                    "rounded-lg px-3 py-2 text-sm font-semibold",
+                    active
+                      ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                      : "text-[var(--color-ink-muted)] hover:bg-black/5 hover:text-[var(--color-ink)]",
+                  ]}
+                >
+                  {link.label}
+                </a>
+              );
+            })
+          }
+          <form method="POST" action="/api/auth/sign-out">
+            <button
+              class="rounded-lg px-3 py-2 text-sm font-semibold text-[var(--color-ink-muted)] hover:bg-black/5 hover:text-[var(--color-ink)]"
+              type="submit"
+            >
+              Sign out
+            </button>
+          </form>
+        </nav>
+      </header>
+      <main class="flex-1">
+        <slot />
+      </main>
+    </div>
+  </body>
+</html>

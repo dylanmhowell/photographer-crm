@@ -1,0 +1,54 @@
+---
+import PublicLayout from "../layouts/PublicLayout.astro";
+import { requirePhotographer } from "../lib/request";
+
+const { user } = await requirePhotographer(Astro);
+if (user) return Astro.redirect("/app");
+
+const error = Astro.url.searchParams.get("error");
+---
+
+<PublicLayout title="Create account · Simple CRM">
+  <div class="panel">
+    <p class="font-display text-3xl font-semibold tracking-tight">Create your studio</p>
+    <p class="mt-2 text-[var(--color-ink-muted)]">
+      One account covers weddings and portrait sessions with package-based payment schedules.
+    </p>
+
+    {
+      error && (
+        <p class="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          {error}
+        </p>
+      )
+    }
+
+    <form class="mt-6 grid gap-4" method="POST" action="/api/auth/sign-up">
+      <div class="field">
+        <label for="name">Your name</label>
+        <input id="name" name="name" type="text" required autocomplete="name" />
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required autocomplete="email" />
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          required
+          minlength="8"
+          autocomplete="new-password"
+        />
+      </div>
+      <button class="btn btn-primary" type="submit">Create account</button>
+    </form>
+
+    <p class="mt-5 text-sm text-[var(--color-ink-muted)]">
+      Already have an account?
+      <a class="font-semibold text-[var(--color-accent)]" href="/login">Sign in</a>
+    </p>
+  </div>
+</PublicLayout>

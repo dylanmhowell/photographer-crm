@@ -1,0 +1,195 @@
+---
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { getJobForWorkspace } from "../../../lib/jobs";
+import { formatCents } from "../../../lib/money";
+import { balanceDueCents, describeSchedule } from "../../../lib/payments-schedule";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { statusClass, statusLabel } from "../../../lib/status";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace, env } = auth;
+const jobId = Astro.params.id!;
+const job = await getJobForWorkspace(db, workspace.id, jobId);
+
+if (!job) {
+  return Astro.redirect("/app/jobs");
+}
+
+const portalUrl = new URL(`/c/${job.clientToken}`, env.APP_URL).toString();
+const balance = balanceDueCents(job.packageTotalCents, job.payments);
+const notice = Astro.url.searchParams.get("notice");
+---
+
+<AppLayout title={job.title} workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/jobs">← Jobs</a>
+      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">{job.title}</h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        {job.client.name} · {job.client.email}
+        {
+          job.package && (
+            <>
+              {" "}
+              · {job.package.name}
+            </>
+          )
+        }
+      </p>
+    </div>
+    <span class:list={["status-pill", statusClass(job.status)]}>
+      {statusLabel(job.status)}
+    </span>
+  </div>
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+
+  <div class="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+    <section class="panel space-y-4">
+      <h2 class="text-lg font-semibold">Proposal &amp; contract</h2>
+      <div class="grid gap-3 sm:grid-cols-2 text-sm">
+        <div>
+          <p class="font-semibold text-[var(--color-ink-muted)]">Event date</p>
+          <p>
+            {
+              job.eventDate.toLocaleDateString("en-US", {
+                weekday: "long",
+                month: "long",
+                day: "numeric",
+                year: "numeric",
+                timeZone: workspace.timezone,
+              })
+            }
+          </p>
+        </div>
+        <div>
+          <p class="font-semibold text-[var(--color-ink-muted)]">Payment schedule</p>
+          <p>{describeSchedule(job.paymentSchedule)}</p>
+        </div>
+        <div>
+          <p class="font-semibold text-[var(--color-ink-muted)]">Package total</p>
+          <p>{formatCents(job.packageTotalCents)}</p>
+        </div>
+        <div>
+          <p class="font-semibold text-[var(--color-ink-muted)]">Balance due</p>
+          <p>{formatCents(balance)}</p>
+        </div>
+      </div>
+
+      <div>
+        <p class="mb-2 text-sm font-semibold text-[var(--color-ink-muted)]">Client portal link</p>
+        <div class="flex flex-wrap gap-2">
+          <input class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm" readonly value={portalUrl} />
+          <a class="btn btn-secondary" href={portalUrl} target="_blank" rel="noreferrer">Open</a>
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-[var(--color-line)] bg-white p-4">
+        <pre class="whitespace-pre-wrap font-sans text-sm leading-relaxed">{job.contractBody}</pre>
+      </div>
+
+      <div class="grid gap-3 text-sm sm:grid-cols-2">
+        <div class="rounded-lg bg-black/5 p-3">
+          <p class="font-semibold">Client signature</p>
+          <p class="text-[var(--color-ink-muted)]">
+            {
+              job.clientSignedAt
+                ? `${job.clientSignatureName} · ${job.clientSignedAt.toLocaleString()}`
+                : "Waiting for client"
+            }
+          </p>
+        </div>
+        <div class="rounded-lg bg-black/5 p-3">
+          <p class="font-semibold">Your counter-signature</p>
+          {
+            job.photographerSignedAt ? (
+              <p class="text-[var(--color-ink-muted)]">
+                {job.photographerSignatureName} · {job.photographerSignedAt.toLocaleString()}
+              </p>
+            ) : job.clientSignedAt ? (
+              <form class="mt-2 flex gap-2" method="POST" action={`/api/jobs/${job.id}/counter-sign`}>
+                <input
+                  name="signatureName"
+                  required
+                  placeholder="Type your name"
+                  class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2"
+                />
+                <button class="btn btn-primary" type="submit">Sign</button>
+              </form>
+            ) : (
+              <p class="text-[var(--color-ink-muted)]">Available after client signs</p>
+            )
+          }
+        </div>
+      </div>
+    </section>
+
+    <aside class="space-y-4">
+      <section class="panel">
+        <h2 class="mb-3 text-lg font-semibold">Payments</h2>
+        <ul class="space-y-3">
+          {
+            job.payments.map((payment) => (
+              <li class="rounded-lg border border-[var(--color-line)] bg-white p-3 text-sm">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold capitalize">{payment.kind}</span>
+                  <span class:list={["status-pill", payment.status === "completed" ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900"]}>
+                    {payment.status}
+                  </span>
+                </div>
+                <p class="mt-1">{formatCents(payment.amountCents)}</p>
+                {payment.dueAt && (
+                  <p class="text-[var(--color-ink-muted)]">
+                    Due{" "}
+                    {payment.dueAt.toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                      timeZone: workspace.timezone,
+                    })}
+                  </p>
+                )}
+                {payment.status !== "completed" && (
+                  <form class="mt-2" method="POST" action={`/api/jobs/${job.id}/mark-paid`}>
+                    <input type="hidden" name="paymentId" value={payment.id} />
+                    <button class="btn btn-secondary" type="submit">
+                      Mark paid
+                    </button>
+                  </form>
+                )}
+              </li>
+            ))
+          }
+        </ul>
+      </section>
+
+      <section class="panel">
+        <h2 class="mb-3 text-lg font-semibold">Questionnaire</h2>
+        {
+          job.questionnaireCompletedAt && job.questionnaireAnswers ? (
+            <dl class="space-y-3 text-sm">
+              {Object.entries(job.questionnaireAnswers).map(([key, value]) => (
+                <div>
+                  <dt class="font-semibold text-[var(--color-ink-muted)]">{key}</dt>
+                  <dd class="mt-1 whitespace-pre-wrap">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              {job.questionnaireSentAt
+                ? "Sent — waiting for answers."
+                : "Not sent yet. Cron will send based on the package timeline, or the client can open their portal when available."}
+            </p>
+          )
+        }
+      </section>
+    </aside>
+  </div>
+</AppLayout>

@@ -1,0 +1,83 @@
+---
+import { desc, eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { jobs } from "../../../db/schema";
+import { formatCents } from "../../../lib/money";
+import { describeSchedule } from "../../../lib/payments-schedule";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { statusClass, statusLabel } from "../../../lib/status";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+const allJobs = await db.query.jobs.findMany({
+  where: eq(jobs.workspaceId, workspace.id),
+  with: { client: true, package: true },
+  orderBy: [desc(jobs.eventDate)],
+});
+---
+
+<AppLayout title="Jobs" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight">Jobs</h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        Leads ready for a proposal — weddings, basic portraits, extended family, and more.
+      </p>
+    </div>
+    <a class="btn btn-primary" href="/app/jobs/new">New job</a>
+  </div>
+
+  <div class="panel overflow-x-auto">
+    {
+      allJobs.length === 0 ? (
+        <p class="text-[var(--color-ink-muted)]">No jobs yet.</p>
+      ) : (
+        <table class="w-full min-w-[40rem] text-left text-sm">
+          <thead class="text-[var(--color-ink-muted)]">
+            <tr class="border-b border-[var(--color-line)]">
+              <th class="pb-3 pr-3 font-semibold">Job</th>
+              <th class="pb-3 pr-3 font-semibold">Date</th>
+              <th class="pb-3 pr-3 font-semibold">Package</th>
+              <th class="pb-3 pr-3 font-semibold">Total</th>
+              <th class="pb-3 font-semibold">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {allJobs.map((job) => (
+              <tr class="border-b border-[var(--color-line)] last:border-0">
+                <td class="py-3 pr-3">
+                  <a class="font-semibold hover:underline" href={`/app/jobs/${job.id}`}>
+                    {job.title}
+                  </a>
+                  <div class="text-[var(--color-ink-muted)]">{job.client.name}</div>
+                </td>
+                <td class="py-3 pr-3">
+                  {job.eventDate.toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                    timeZone: workspace.timezone,
+                  })}
+                </td>
+                <td class="py-3 pr-3">
+                  <div>{job.package?.name ?? "Custom"}</div>
+                  <div class="text-[var(--color-ink-muted)]">
+                    {describeSchedule(job.paymentSchedule)}
+                  </div>
+                </td>
+                <td class="py-3 pr-3">{formatCents(job.packageTotalCents)}</td>
+                <td class="py-3">
+                  <span class:list={["status-pill", statusClass(job.status)]}>
+                    {statusLabel(job.status)}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )
+    }
+  </div>
+</AppLayout>

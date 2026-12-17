@@ -1,5 +1,75 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# photographer-crm
+# Simple CRM
 
-Created in [T3 Code](https://t3.codes).
+Open-source photography CRM for **weddings and portraits**: proposals, e-sign contracts, PayPal, questionnaires, calendar, and simple income forecasting.
+
+Built for **Astro + Cloudflare + Neon**.
+
+## What it does
+
+- Create jobs from **packages** (payment schedules baked in)
+- Client portal: sign contract, pay retainer / pay-in-full / final balance
+- Photographer counter-sign
+- Calendar: booked vs open proposals
+- Income chart: received vs expected
+- Daily automations: questionnaire + final-payment reminders
+
+### Seeded packages
+
+| Package | Schedule |
+|---------|----------|
+| Wedding Photography | $1,500 retainer, balance due 30 days before |
+| Portrait Session (Basic) | Payment in full on booking |
+| Extended Family Session | 50% retainer, balance due 7 days before |
+
+## Quick start (local)
+
+1. Sign in to Neon and link this repo:
+
+```bash
+npm i -g neon@latest
+neon init -y --org-id <org> --project-id <project> --branch production --services postgres,auth
+neon deploy
+```
+
+2. Add app-only vars to `.env.local` (Neon pulls DB + Auth URLs for you):
+
+```bash
+# NEON_AUTH_COOKIE_SECRET, APP_URL / PUBLIC_APP_URL, CRON_SECRET
+```
+
+3. Push the app schema:
+
+```bash
+npm install
+npm run db:push
+```
+
+4. Run the app:
+
+```bash
+npm run dev
+```
+
+Open [http://localhost:4321](http://localhost:4321), create an account, and you’ll get a workspace with the three default packages.
+
+## Deploy (Cloudflare + Neon)
+
+1. `neon deploy` for Postgres + Neon Auth on your branch.
+2. Cloudflare Pages/Workers: deploy this Astro app (`npm run build`).
+3. Set secrets / vars from `.env.local` (including `NEON_AUTH_COOKIE_SECRET`, `APP_URL`), optional PayPal + Resend, `CRON_SECRET`.
+4. Schedule a daily HTTP cron (e.g. Cloudflare Cron Job or external) to:
+
+```http
+GET /api/cron/daily
+Authorization: Bearer <CRON_SECRET>
+```
+
+## PayPal
+
+Set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, and `PAYPAL_MODE=sandbox|live`. Until then, photographers can **Mark paid** on a job for offline/invoice payments.
+
+## License
+
+MIT — free for photographers to self-host and adapt.

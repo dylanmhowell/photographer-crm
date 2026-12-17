@@ -1,0 +1,101 @@
+---
+import { asc, and, eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { packages } from "../../../db/schema";
+import { formatCents } from "../../../lib/money";
+import { describeSchedule } from "../../../lib/payments-schedule";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+const pkgs = await db.query.packages.findMany({
+  where: and(eq(packages.workspaceId, workspace.id), eq(packages.active, true)),
+  orderBy: [asc(packages.sortOrder)],
+});
+
+const error = Astro.url.searchParams.get("error");
+---
+
+<AppLayout title="New job" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8 max-w-2xl">
+    <h1 class="font-display text-3xl font-semibold tracking-tight">New job</h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Choose a package to lock in the right payment schedule — pay in full, or retainer + final.
+    </p>
+  </div>
+
+  {
+    error && (
+      <p class="mb-4 max-w-2xl rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  <form class="panel grid max-w-2xl gap-5" method="POST" action="/api/jobs">
+    <div class="field">
+      <label for="packageId">Package</label>
+      <select id="packageId" name="packageId" required>
+        {
+          pkgs.map((pkg) => (
+            <option value={pkg.id}>
+              {pkg.name} — {formatCents(pkg.priceCents)} · {describeSchedule(pkg.paymentSchedule)}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="clientName">Client name</label>
+        <input id="clientName" name="clientName" required />
+      </div>
+      <div class="field">
+        <label for="clientEmail">Client email</label>
+        <input id="clientEmail" name="clientEmail" type="email" required />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="secondaryName">Partner / secondary name</label>
+        <input id="secondaryName" name="secondaryName" />
+      </div>
+      <div class="field">
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel" />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="eventDate">Event / session date</label>
+        <input id="eventDate" name="eventDate" type="date" required />
+      </div>
+      <div class="field">
+        <label for="packageTotalDollars">Package total (optional override)</label>
+        <input
+          id="packageTotalDollars"
+          name="packageTotalDollars"
+          type="number"
+          min="0"
+          step="0.01"
+          placeholder="Leave blank to use package price"
+        />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="notes">Notes</label>
+      <textarea id="notes" name="notes" rows="3" />
+    </div>
+
+    <div class="flex flex-wrap gap-3">
+      <button class="btn btn-primary" type="submit">Create &amp; open proposal</button>
+      <a class="btn btn-secondary" href="/app/jobs">Cancel</a>
+    </div>
+  </form>
+</AppLayout>

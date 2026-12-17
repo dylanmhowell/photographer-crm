@@ -1,0 +1,100 @@
+---
+import { asc, eq } from "drizzle-orm";
+import AppLayout from "../../layouts/AppLayout.astro";
+import { jobs } from "../../db/schema";
+import { formatCents } from "../../lib/money";
+import { describeSchedule } from "../../lib/payments-schedule";
+import { requirePhotographerOrRedirect } from "../../lib/request";
+import { statusClass, statusLabel } from "../../lib/status";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+const upcoming = await db.query.jobs.findMany({
+  where: eq(jobs.workspaceId, workspace.id),
+  with: { client: true, payments: true, package: true },
+  orderBy: [asc(jobs.eventDate)],
+  limit: 8,
+});
+
+const openJobs = upcoming.filter((j) => !["completed", "cancelled"].includes(j.status));
+const bookedCount = openJobs.filter((j) => j.status === "booked").length;
+const proposalCount = openJobs.filter((j) =>
+  ["lead", "proposal", "contract_signed"].includes(j.status),
+).length;
+
+const expectedCents = openJobs.reduce((sum, job) => {
+  const paid = job.payments
+    .filter((p) => p.status === "completed")
+    .reduce((s, p) => s + p.amountCents, 0);
+  return sum + Math.max(job.packageTotalCents - paid, 0);
+}, 0);
+---
+
+<AppLayout title="Dashboard" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight">Dashboard</h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        Weddings and portraits in one place — pick a package, send the link, get booked.
+      </p>
+    </div>
+    <a class="btn btn-primary" href="/app/jobs/new">New job</a>
+  </div>
+
+  <div class="mb-8 grid gap-4 sm:grid-cols-3">
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{bookedCount}</p>
+    </div>
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Open proposals</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{proposalCount}</p>
+    </div>
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Outstanding balance</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{formatCents(expectedCents)}</p>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="mb-4 flex items-center justify-between gap-3">
+      <h2 class="text-lg font-semibold">Upcoming jobs</h2>
+      <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/jobs">View all</a>
+    </div>
+
+    {
+      openJobs.length === 0 ? (
+        <p class="text-[var(--color-ink-muted)]">
+          No jobs yet. Create a wedding or portrait job from a package.
+        </p>
+      ) : (
+        <ul class="divide-y divide-[var(--color-line)]">
+          {openJobs.map((job) => (
+            <li class="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div>
+                <a class="font-semibold hover:underline" href={`/app/jobs/${job.id}`}>
+                  {job.title}
+                </a>
+                <p class="text-sm text-[var(--color-ink-muted)]">
+                  {job.client.name} ·{" "}
+                  {job.eventDate.toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                    timeZone: workspace.timezone,
+                  })}
+                  {job.package ? ` · ${describeSchedule(job.paymentSchedule)}` : null}
+                </p>
+              </div>
+              <span class:list={["status-pill", statusClass(job.status)]}>
+                {statusLabel(job.status)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )
+    }
+  </section>
+</AppLayout>

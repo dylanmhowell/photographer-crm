@@ -1,0 +1,73 @@
+---
+import PublicLayout from "../layouts/PublicLayout.astro";
+
+let signedIn = false;
+let configError: string | null = null;
+
+try {
+  const { requirePhotographer } = await import("../lib/request");
+  const { user } = await requirePhotographer(Astro);
+  if (user) {
+    return Astro.redirect("/app");
+  }
+  signedIn = false;
+} catch (error) {
+  configError =
+    error instanceof Error
+      ? error.message
+      : "App is not configured. Add DATABASE_URL and auth secrets to .env";
+}
+
+const error = Astro.url.searchParams.get("error");
+---
+
+<PublicLayout title="Sign in · Simple CRM">
+  <div class="panel">
+    <p class="font-display text-3xl font-semibold tracking-tight">Simple CRM</p>
+    <p class="mt-2 text-[var(--color-ink-muted)]">
+      Sign in to manage weddings, portraits, contracts, and payments.
+    </p>
+
+    {
+      configError && (
+        <p class="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          {configError}. Copy <code>.env.example</code> to <code>.env</code> and run{" "}
+          <code>npm run db:push</code>.
+        </p>
+      )
+    }
+
+    {
+      error && (
+        <p class="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          {error}
+        </p>
+      )
+    }
+
+    <form class="mt-6 grid gap-4" method="POST" action="/api/auth/sign-in">
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required autocomplete="email" />
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          required
+          autocomplete="current-password"
+        />
+      </div>
+      <button class="btn btn-primary" type="submit" disabled={Boolean(configError) || signedIn}>
+        Sign in
+      </button>
+    </form>
+
+    <p class="mt-5 text-sm text-[var(--color-ink-muted)]">
+      New studio?
+      <a class="font-semibold text-[var(--color-accent)]" href="/signup">Create an account</a>
+    </p>
+  </div>
+</PublicLayout>

@@ -1,0 +1,62 @@
+---
+import { asc, eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { packages } from "../../../db/schema";
+import { formatCents } from "../../../lib/money";
+import { describeSchedule } from "../../../lib/payments-schedule";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+const pkgs = await db.query.packages.findMany({
+  where: eq(packages.workspaceId, workspace.id),
+  orderBy: [asc(packages.sortOrder)],
+});
+---
+
+<AppLayout title="Packages" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8">
+    <h1 class="font-display text-3xl font-semibold tracking-tight">Packages</h1>
+    <p class="mt-1 max-w-2xl text-[var(--color-ink-muted)]">
+      Packages define price and payment rules. Use pay-in-full for basic portraits, or retainer +
+      final (30 days before for weddings, 7 days before for extended family).
+    </p>
+  </div>
+
+  <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+    {
+      pkgs.map((pkg) => (
+        <article class="panel">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                {pkg.category}
+              </p>
+              <h2 class="mt-1 font-display text-xl font-semibold">{pkg.name}</h2>
+            </div>
+            <p class="font-semibold">{formatCents(pkg.priceCents)}</p>
+          </div>
+          {pkg.description && (
+            <p class="mt-3 text-sm text-[var(--color-ink-muted)]">{pkg.description}</p>
+          )}
+          <p class="mt-4 text-sm font-semibold text-[var(--color-accent)]">
+            {describeSchedule(pkg.paymentSchedule)}
+          </p>
+          <dl class="mt-4 grid gap-2 text-sm text-[var(--color-ink-muted)]">
+            <div>
+              Questionnaire:{" "}
+              {pkg.automations.questionnaireDaysBefore == null
+                ? "off"
+                : `${pkg.automations.questionnaireDaysBefore} days before`}
+            </div>
+            <div>
+              Final reminder: {pkg.automations.finalReminderDaysBeforeDue} days before due date
+            </div>
+          </dl>
+        </article>
+      ))
+    }
+  </div>
+</AppLayout>
