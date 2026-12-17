@@ -4,6 +4,7 @@ import { getJobForWorkspace } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
 import { balanceDueCents, describeSchedule } from "../../../lib/payments-schedule";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusClass, statusLabel } from "../../../lib/status";
 
 const auth = await requirePhotographerOrRedirect(Astro);
@@ -20,6 +21,12 @@ if (!job) {
 const portalUrl = new URL(`/c/${job.clientToken}`, env.APP_URL).toString();
 const balance = balanceDueCents(job.packageTotalCents, job.payments);
 const notice = Astro.url.searchParams.get("notice");
+const signwellConfigured = isSignWellConfigured(env);
+const canSignwellCounterSign =
+  signwellConfigured &&
+  Boolean(job.signwellDocumentId) &&
+  Boolean(job.clientSignedAt) &&
+  !job.photographerSignedAt;
 ---
 
 <AppLayout title={job.title} workspaceName={workspace.businessName ?? workspace.name}>
@@ -111,7 +118,23 @@ const notice = Astro.url.searchParams.get("notice");
             job.photographerSignedAt ? (
               <p class="text-[var(--color-ink-muted)]">
                 {job.photographerSignatureName} · {job.photographerSignedAt.toLocaleString()}
+                {job.signwellDocumentId ? " via SignWell" : ""}
               </p>
+            ) : canSignwellCounterSign ? (
+              <div class="mt-2 grid gap-2">
+                <form method="POST" action={`/api/jobs/${job.id}/signwell/sign`}>
+                  <button class="btn btn-primary" type="submit">Sign with SignWell</button>
+                </form>
+                <form class="flex gap-2" method="POST" action={`/api/jobs/${job.id}/counter-sign`}>
+                  <input
+                    name="signatureName"
+                    required
+                    placeholder="Or type your name"
+                    class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2"
+                  />
+                  <button class="btn btn-secondary" type="submit">Sign</button>
+                </form>
+              </div>
             ) : job.clientSignedAt ? (
               <form class="mt-2 flex gap-2" method="POST" action={`/api/jobs/${job.id}/counter-sign`}>
                 <input

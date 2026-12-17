@@ -23,12 +23,23 @@ function slugify(input: string): string {
 
 export async function ensureWorkspaceForUser(
   db: Db,
-  user: { id: string; name: string },
+  user: { id: string; name: string; email?: string },
 ) {
   const existing = await db.query.workspaces.findFirst({
     where: eq(workspaces.ownerUserId, user.id),
   });
-  if (existing) return existing;
+  if (existing) {
+    // Backfill contact email once when the owner signs in.
+    if (!existing.contactEmail && user.email) {
+      const [updated] = await db
+        .update(workspaces)
+        .set({ contactEmail: user.email, updatedAt: new Date() })
+        .where(eq(workspaces.id, existing.id))
+        .returning();
+      return updated ?? existing;
+    }
+    return existing;
+  }
 
   const baseSlug = slugify(user.name) || "studio";
   const slug = `${baseSlug}-${createId().slice(0, 6)}`;
@@ -42,6 +53,7 @@ export async function ensureWorkspaceForUser(
       slug,
       ownerUserId: user.id,
       businessName: `${user.name} Photography`,
+      contactEmail: user.email || null,
       defaultContractBody: DEFAULT_CONTRACT,
     })
     .returning();

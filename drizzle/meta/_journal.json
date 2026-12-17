@@ -15,6 +15,13 @@
       "when": 1797532433284,
       "tag": "0001_tricky_khan",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797533631791,
+      "tag": "0002_keen_darkhawk",
+      "breakpoints": true
     }
   ]
 }

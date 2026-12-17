@@ -9,6 +9,7 @@ import { getJobByClientToken } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
 import { describeSchedule, nextOpenPayment } from "../../../lib/payments-schedule";
 import { getAppContext } from "../../../lib/request";
+import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusLabel } from "../../../lib/status";
 
 const { db, env } = await getAppContext(Astro);
@@ -37,6 +38,7 @@ const showQuestionnaire =
 
 const notice = Astro.url.searchParams.get("notice");
 const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET);
+const signwellConfigured = isSignWellConfigured(env);
 ---
 
 <!doctype html>
@@ -107,7 +109,28 @@ const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRE
           job.clientSignedAt ? (
             <p class="text-sm text-[var(--color-ink-muted)]">
               Signed by {job.clientSignatureName} on {job.clientSignedAt.toLocaleString()}
+              {job.signwellDocumentId ? " via SignWell" : ""}
             </p>
+          ) : signwellConfigured ? (
+            <div class="grid gap-3">
+              <form method="POST" action={`/api/c/${token}/signwell/create`}>
+                <button class="btn btn-primary w-fit" type="submit">
+                  Sign with SignWell
+                </button>
+              </form>
+              <details class="text-sm text-[var(--color-ink-muted)]">
+                <summary class="cursor-pointer font-medium text-[var(--color-ink)]">
+                  Or type your name instead
+                </summary>
+                <form class="mt-3 grid gap-3" method="POST" action={`/api/c/${token}/sign`}>
+                  <div class="field">
+                    <label for="signatureName">Type your full name to sign</label>
+                    <input id="signatureName" name="signatureName" required />
+                  </div>
+                  <button class="btn btn-secondary w-fit" type="submit">Sign contract</button>
+                </form>
+              </details>
+            </div>
           ) : (
             <form class="grid gap-3" method="POST" action={`/api/c/${token}/sign`}>
               <div class="field">

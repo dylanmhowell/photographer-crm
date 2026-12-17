@@ -10,6 +10,7 @@ import {
   resolveBrand,
 } from "../../lib/brand";
 import { isTwilioConfigured } from "../../lib/sms";
+import { isSignWellConfigured } from "../../lib/signwell";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 
 const auth = await requirePhotographerOrRedirect(Astro);
@@ -21,6 +22,7 @@ const notice = Astro.url.searchParams.get("notice");
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const businessName = String(form.get("businessName") ?? "").trim();
+  const contactEmail = String(form.get("contactEmail") ?? "").trim();
   const timezone = String(form.get("timezone") ?? "America/Denver").trim();
   const defaultContractBody = String(form.get("defaultContractBody") ?? "");
   const brandLogoUrl = String(form.get("brandLogoUrl") ?? "").trim();
@@ -38,6 +40,7 @@ if (Astro.request.method === "POST") {
     .update(workspaces)
     .set({
       businessName: businessName || null,
+      contactEmail: contactEmail || null,
       timezone,
       defaultContractBody,
       brandLogoUrl: brandLogoUrl || null,
@@ -69,6 +72,11 @@ const integrations = [
     name: "PayPal",
     ready: Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET),
     hint: "Set PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_MODE",
+  },
+  {
+    name: "SignWell (e-sign)",
+    ready: isSignWellConfigured(env),
+    hint: "Set SIGNWELL_API_KEY (+ SIGNWELL_WEBHOOK_ID, SIGNWELL_TEST_MODE)",
   },
 ];
 ---
@@ -131,6 +139,18 @@ const integrations = [
           name="businessName"
           value={workspace.businessName ?? ""}
         />
+      </div>
+      <div class="field">
+        <label for="contactEmail">Contact email</label>
+        <input
+          id="contactEmail"
+          name="contactEmail"
+          type="email"
+          value={workspace.contactEmail ?? ""}
+        />
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Used as the photographer counter-signer on SignWell contracts.
+        </p>
       </div>
       <div class="field">
         <label for="timezone">Timezone</label>
