@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Read the contributing guide
+    url: https://github.com/dylanmhowell/photographer-crm/blob/main/CONTRIBUTING.md
+    about: How to report bugs, suggest features, and open pull requests

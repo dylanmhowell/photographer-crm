@@ -75,9 +75,15 @@ Set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, and `PAYPAL_MODE=sandbox|live`. 
 - **Resend** — set `RESEND_API_KEY` for questionnaire + final-payment emails (daily cron).
 - **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, the same cron also texts clients who have a phone on the job. Without Twilio, SMS is skipped (no error).
 
-## Contributing / changes
+## Contributing
 
-Default branch is **`main`**. Feature work and fixes go on a short-lived branch and land via **pull request** (not direct commits to `main`), so changes are easy to review and roll back.
+This is a collaborative project for photographers (many of us are still learning to code).  
+
+**Start here → [CONTRIBUTING.md](./CONTRIBUTING.md)**  
+
+It covers how to report bugs, suggest features, fork the repo, open a pull request, and our [Code of Conduct](./CODE_OF_CONDUCT.md).  
+
+Default branch is **`main`**. Changes land via pull request so we can review and roll back safely.
 
 ## License
 
