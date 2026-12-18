@@ -29,6 +29,13 @@
       "when": 1797536456886,
       "tag": "0003_shocking_sleeper",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797615764625,
+      "tag": "0004_third_daredevil",
+      "breakpoints": true
     }
   ]
 }

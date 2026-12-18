@@ -38,6 +38,19 @@ export const NOTICE_MESSAGES = {
   client_created: "Client saved.",
   client_updated: "Client details updated.",
   client_deleted: "Client deleted.",
+  template_created: "Template created.",
+  template_saved: "Template saved.",
+  template_deleted: "Template deleted.",
+  template_duplicated: "Template duplicated.",
+  template_reset: "Built-in template reset to default copy.",
+  template_toggled: "Template status updated.",
+  template_not_found: "Template not found.",
+  template_system_delete_blocked:
+    "Built-in templates cannot be deleted — pause them instead if you don't want them to send.",
+  template_invalid: "Please check the template fields and try again.",
+  template_subject_required: "Email templates require a subject line.",
+  template_offset_invalid: "Days offset must be a whole number between 0 and 365.",
+  template_sms_too_long: "SMS templates must be 1,600 characters or fewer.",
 } as const;
 
 export type NoticeCode = keyof typeof NOTICE_MESSAGES;

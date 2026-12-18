@@ -1,0 +1,253 @@
+---
+import { and, eq } from "drizzle-orm";
+import SettingsNav from "../../../../components/SettingsNav.astro";
+import TemplateEditorForm from "../../../../components/TemplateEditorForm.astro";
+import { messageTemplates } from "../../../../db/schema";
+import AppLayout from "../../../../layouts/AppLayout.astro";
+import { googleFontsHref, resolveBrand } from "../../../../lib/brand";
+import { createId } from "../../../../lib/id";
+import { resolveNotice } from "../../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../../lib/request";
+import {
+  describeTrigger,
+  findSystemTemplateDefault,
+  parseTemplateFormData,
+} from "../../../../lib/templates";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace, db } = auth;
+const templateId = Astro.params.id!;
+
+const template = await db.query.messageTemplates.findFirst({
+  where: and(
+    eq(messageTemplates.id, templateId),
+    eq(messageTemplates.workspaceId, workspace.id),
+  ),
+});
+
+if (!template) {
+  return Astro.redirect("/app/settings/templates?notice=template_not_found");
+}
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "save");
+
+  if (action === "reset") {
+    const def = findSystemTemplateDefault(template.systemKey);
+    if (def) {
+      await db
+        .update(messageTemplates)
+        .set({
+          name: def.name,
+          subject: def.subject,
+          body: def.body,
+          ctaLabel: def.ctaLabel,
+          enabled: true,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(messageTemplates.id, template.id),
+            eq(messageTemplates.workspaceId, workspace.id),
+          ),
+        );
+      return Astro.redirect(
+        `/app/settings/templates/${encodeURIComponent(template.id)}?notice=template_reset`,
+      );
+    }
+    return Astro.redirect(
+      `/app/settings/templates/${encodeURIComponent(template.id)}`,
+    );
+  }
+
+  if (action === "duplicate") {
+    const copyId = createId();
+    await db.insert(messageTemplates).values({
+      id: copyId,
+      workspaceId: workspace.id,
+      systemKey: null,
+      name: `${template.name} (Copy)`.slice(0, 120),
+      channel: template.channel,
+      trigger: template.trigger,
+      offsetDays: template.offsetDays,
+      subject: template.subject,
+      body: template.body,
+      ctaLabel: template.ctaLabel,
+      enabled: false,
+      isSystem: false,
+    });
+    return Astro.redirect(
+      `/app/settings/templates/${encodeURIComponent(copyId)}?notice=template_duplicated`,
+    );
+  }
+
+  if (action === "delete") {
+    if (template.isSystem) {
+      return Astro.redirect(
+        `/app/settings/templates/${encodeURIComponent(template.id)}?notice=template_system_delete_blocked`,
+      );
+    }
+    await db
+      .delete(messageTemplates)
+      .where(
+        and(
+          eq(messageTemplates.id, template.id),
+          eq(messageTemplates.workspaceId, workspace.id),
+        ),
+      );
+    return Astro.redirect("/app/settings/templates?notice=template_deleted");
+  }
+
+  // Default action: save edits.
+  // For built-in system templates, enforce their original channel & trigger.
+  if (template.isSystem) {
+    form.set("channel", template.channel);
+    form.set("trigger", template.trigger);
+  }
+
+  const parsed = parseTemplateFormData(form);
+  if (!parsed.ok) {
+    return Astro.redirect(
+      `/app/settings/templates/${encodeURIComponent(template.id)}?notice=${parsed.errorCode}`,
+    );
+  }
+
+  await db
+    .update(messageTemplates)
+    .set({
+      name: parsed.data.name,
+      channel: template.isSystem ? template.channel : parsed.data.channel,
+      trigger: template.isSystem ? template.trigger : parsed.data.trigger,
+      offsetDays: template.isSystem ? template.offsetDays : parsed.data.offsetDays,
+      subject: parsed.data.subject,
+      body: parsed.data.body,
+      ctaLabel: parsed.data.ctaLabel,
+      enabled: parsed.data.enabled,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(messageTemplates.id, template.id),
+        eq(messageTemplates.workspaceId, workspace.id),
+      ),
+    );
+
+  return Astro.redirect(
+    `/app/settings/templates/${encodeURIComponent(template.id)}?notice=template_saved`,
+  );
+}
+
+const brand = resolveBrand(workspace);
+const studioName = workspace.businessName ?? workspace.name;
+const noticeCode = Astro.url.searchParams.get("notice");
+const notice = resolveNotice(noticeCode);
+const isErrorNotice =
+  noticeCode != null &&
+  (noticeCode.includes("invalid") ||
+    noticeCode.includes("required") ||
+    noticeCode.includes("too_long") ||
+    noticeCode.includes("blocked"));
+---
+
+<AppLayout title={template.name} workspaceName={studioName}>
+  <link slot="head" href={googleFontsHref(brand)} rel="stylesheet" />
+
+  <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <a
+        class="text-sm font-semibold text-[var(--color-accent)]"
+        href="/app/settings/templates"
+      >
+        ← Back to templates
+      </a>
+      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">
+        {template.name}
+      </h1>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        {template.isSystem ? "Built-in automation" : "Custom template"} ·{" "}
+        {template.channel === "email" ? "Email" : "Text / SMS"} ·{" "}
+        {describeTrigger(template.trigger, template.offsetDays)}
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <form method="POST">
+        <input type="hidden" name="action" value="duplicate" />
+        <button class="btn btn-secondary" type="submit">Duplicate</button>
+      </form>
+      {
+        template.isSystem ? (
+          <form
+            method="POST"
+            data-confirm="Reset this built-in template back to its original default copy?"
+          >
+            <input type="hidden" name="action" value="reset" />
+            <button class="btn btn-secondary" type="submit">Reset to default</button>
+          </form>
+        ) : (
+          <form
+            method="POST"
+            data-confirm={`Delete "${template.name}"? This cannot be undone.`}
+          >
+            <input type="hidden" name="action" value="delete" />
+            <button
+              class="btn btn-secondary !border-red-200 !text-[var(--color-danger)] hover:!bg-red-50"
+              type="submit"
+            >
+              Delete
+            </button>
+          </form>
+        )
+      }
+    </div>
+  </div>
+
+  <SettingsNav />
+
+  {
+    notice && (
+      <p
+        class:list={[
+          "mb-4 rounded-lg px-3 py-2 text-sm",
+          isErrorNotice
+            ? "bg-amber-50 text-amber-900"
+            : "bg-teal-50 text-teal-900",
+        ]}
+      >
+        {notice}
+      </p>
+    )
+  }
+
+  <TemplateEditorForm
+    mode="edit"
+    studioName={studioName}
+    brand={brand}
+    isSystem={template.isSystem}
+    initial={{
+      name: template.name,
+      channel: template.channel,
+      trigger: template.trigger,
+      offsetDays: template.offsetDays,
+      subject: template.subject ?? "",
+      body: template.body,
+      ctaLabel: template.ctaLabel ?? "",
+      enabled: template.enabled,
+    }}
+    submitLabel="Save template"
+  />
+</AppLayout>
+
+<script>
+  document.querySelectorAll<HTMLFormElement>("form[data-confirm]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      const msg = form.dataset.confirm || "Are you sure?";
+      if (!window.confirm(msg)) {
+        event.preventDefault();
+      }
+    });
+  });
+</script>
