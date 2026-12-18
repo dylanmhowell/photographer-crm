@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { payments } from "../../../../../db/schema";
 import { getJobByClientToken } from "../../../../../lib/jobs";
+import { isAwaitingProposalSelection } from "../../../../../lib/proposals";
 import {
   createPayPalOrder,
   PAYPAL_ALLOWED_HOSTS,
@@ -29,6 +30,10 @@ export const POST: APIRoute = async (context) => {
 
   if (job.status === "cancelled" || job.status === "completed") {
     return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
+  }
+
+  if (isAwaitingProposalSelection(job)) {
+    return context.redirect(`/c/${safeToken}?notice=proposal_package_required`);
   }
 
   const form = await context.request.formData();

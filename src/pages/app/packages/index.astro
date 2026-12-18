@@ -17,12 +17,15 @@ const pkgs = await db.query.packages.findMany({
 ---
 
 <AppLayout title="Packages" workspaceName={workspace.businessName ?? workspace.name}>
-  <div class="mb-8">
-    <h1 class="font-display text-3xl font-semibold tracking-tight">Packages</h1>
-    <p class="mt-1 max-w-2xl text-[var(--color-ink-muted)]">
-      Packages define price and payment rules. Use pay-in-full for basic portraits, or retainer +
-      final (30 days before for weddings, 7 days before for extended family).
-    </p>
+  <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight">Packages</h1>
+      <p class="mt-1 max-w-2xl text-[var(--color-ink-muted)]">
+        Packages define price and payment rules. Use pay-in-full for basic portraits, or retainer +
+        final (30 days before for weddings, 7 days before for extended family).
+      </p>
+    </div>
+    <a class="btn btn-secondary" href="/app/proposals">Proposal templates</a>
   </div>
 
   <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

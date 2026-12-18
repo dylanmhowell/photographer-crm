@@ -29,6 +29,49 @@ export type PackageAutomations = {
   finalReminderDaysBeforeDue: number;
 };
 
+export type ProposalPackageOption = {
+  id: string;
+  name: string;
+  description?: string;
+  priceCents: number;
+  badge?: string;
+};
+
+export type ProposalAddonOption = {
+  id: string;
+  name: string;
+  description?: string;
+  priceCents: number;
+};
+
+export type ProposalSnapshot = {
+  templateName: string;
+  intro: string | null;
+  packageSectionTitle: string;
+  addonsSectionTitle: string;
+  options: ProposalPackageOption[];
+  addons: ProposalAddonOption[];
+  contractTemplate: string;
+  questionnaireTemplate?: {
+    id: string;
+    label: string;
+    type: "text" | "textarea" | "select";
+    options?: string[];
+  }[];
+};
+
+export type ProposalSelection = {
+  packageOptionId: string;
+  packageName: string;
+  packagePriceCents: number;
+  addons: {
+    id: string;
+    name: string;
+    priceCents: number;
+  }[];
+  confirmedAt: string;
+};
+
 export const jobStatusEnum = pgEnum("job_status", [
   "lead",
   "proposal",
@@ -114,6 +157,33 @@ export const packages = pgTable("packages", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const proposalTemplates = pgTable("proposal_templates", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  intro: text("intro"),
+  packageSectionTitle: text("package_section_title")
+    .notNull()
+    .default("Choose your package"),
+  addonsSectionTitle: text("addons_section_title")
+    .notNull()
+    .default("Optional add-ons"),
+  options: jsonb("options").$type<ProposalPackageOption[]>().notNull(),
+  addons: jsonb("addons").$type<ProposalAddonOption[]>().notNull().default([]),
+  paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
+  automations: jsonb("automations").$type<PackageAutomations>().notNull(),
+  contractBody: text("contract_body"),
+  questionnaireTemplate: jsonb("questionnaire_template").$type<
+    { id: string; label: string; type: "text" | "textarea" | "select"; options?: string[] }[]
+  >(),
+  active: boolean("active").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const clients = pgTable("clients", {
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id")
@@ -142,6 +212,14 @@ export const jobs = pgTable(
     packageId: text("package_id").references(() => packages.id, {
       onDelete: "set null",
     }),
+    proposalTemplateId: text("proposal_template_id").references(
+      () => proposalTemplates.id,
+      { onDelete: "set null" },
+    ),
+    /** Frozen copy of the proposal template options/add-ons sent to the client */
+    proposalSnapshot: jsonb("proposal_snapshot").$type<ProposalSnapshot>(),
+    /** Client's confirmed package + optional add-ons from the proposal picker */
+    proposalSelection: jsonb("proposal_selection").$type<ProposalSelection>(),
     title: text("title").notNull(),
     status: jobStatusEnum("status").notNull().default("lead"),
     eventDate: timestamp("event_date", { withTimezone: true }).notNull(),
@@ -254,10 +332,22 @@ export type MessageTrigger = MessageTemplate["trigger"];
 
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   packages: many(packages),
+  proposalTemplates: many(proposalTemplates),
   clients: many(clients),
   jobs: many(jobs),
   messageTemplates: many(messageTemplates),
 }));
+
+export const proposalTemplatesRelations = relations(
+  proposalTemplates,
+  ({ one, many }) => ({
+    workspace: one(workspaces, {
+      fields: [proposalTemplates.workspaceId],
+      references: [workspaces.id],
+    }),
+    jobs: many(jobs),
+  }),
+);
 
 export const messageTemplatesRelations = relations(messageTemplates, ({ one }) => ({
   workspace: one(workspaces, {
@@ -294,6 +384,10 @@ export const jobsRelations = relations(jobs, ({ one, many }) => ({
   package: one(packages, {
     fields: [jobs.packageId],
     references: [packages.id],
+  }),
+  proposalTemplate: one(proposalTemplates, {
+    fields: [jobs.proposalTemplateId],
+    references: [proposalTemplates.id],
   }),
   payments: many(payments),
 }));

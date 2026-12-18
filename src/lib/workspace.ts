@@ -13,6 +13,7 @@ import {
   DEFAULT_WEDDING_AUTOMATIONS,
   DEFAULT_WEDDING_SCHEDULE,
 } from "./payments-schedule";
+import { seedDefaultProposalTemplates } from "./proposals";
 import { ensureDefaultMessageTemplates } from "./templates";
 
 function slugify(input: string): string {
@@ -81,6 +82,7 @@ export async function ensureWorkspaceForUser(
 
   await seedDefaultPackages(db, workspaceId);
   await ensureDefaultMessageTemplates(db, workspaceId);
+  await seedDefaultProposalTemplates(db, workspaceId);
   return workspace!;
 }
 

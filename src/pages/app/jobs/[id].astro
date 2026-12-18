@@ -4,6 +4,10 @@ import { getJobForWorkspace } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
 import { resolveNotice } from "../../../lib/notices";
 import { balanceDueCents, describeSchedule } from "../../../lib/payments-schedule";
+import {
+  isAwaitingProposalSelection,
+  proposalPriceRange,
+} from "../../../lib/proposals";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusClass, statusLabel } from "../../../lib/status";
@@ -24,6 +28,7 @@ const portalUrl = new URL(
   env.APP_URL,
 ).toString();
 const balance = balanceDueCents(job.packageTotalCents, job.payments);
+const awaitingSelection = isAwaitingProposalSelection(job);
 const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const signwellConfigured = isSignWellConfigured(env);
 const canSignwellCounterSign =
@@ -47,12 +52,17 @@ const canSignwellCounterSign =
         </a>{" "}
         · {job.client.email}
         {
-          job.package && (
+          job.package ? (
             <>
               {" "}
               · {job.package.name}
             </>
-          )
+          ) : job.proposalSnapshot ? (
+            <>
+              {" "}
+              · {job.proposalSnapshot.templateName}
+            </>
+          ) : null
         }
       </p>
     </div>
@@ -91,13 +101,90 @@ const canSignwellCounterSign =
         </div>
         <div>
           <p class="font-semibold text-[var(--color-ink-muted)]">Package total</p>
-          <p>{formatCents(job.packageTotalCents)}</p>
+          <p>
+            {
+              awaitingSelection && job.proposalSnapshot
+                ? `Awaiting selection (${proposalPriceRange(job.proposalSnapshot.options)})`
+                : formatCents(job.packageTotalCents)
+            }
+          </p>
         </div>
         <div>
           <p class="font-semibold text-[var(--color-ink-muted)]">Balance due</p>
-          <p>{formatCents(balance)}</p>
+          <p>{awaitingSelection ? "Pending selection" : formatCents(balance)}</p>
         </div>
       </div>
+
+      {
+        job.proposalSelection && (
+          <div class="rounded-lg border border-[var(--color-line)] bg-white p-4 text-sm space-y-2">
+            <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              Client's proposal selection
+            </p>
+            <div class="flex items-baseline justify-between gap-3">
+              <span class="font-semibold">{job.proposalSelection.packageName}</span>
+              <span class="font-semibold">{formatCents(job.proposalSelection.packagePriceCents)}</span>
+            </div>
+            {job.proposalSelection.addons.length > 0 && (
+              <ul class="space-y-1 border-t border-[var(--color-line)] pt-2">
+                {job.proposalSelection.addons.map((addon) => (
+                  <li class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                    <span>+ {addon.name}</span>
+                    <span>{formatCents(addon.priceCents)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 font-semibold">
+              <span>Total</span>
+              <span>{formatCents(job.packageTotalCents)}</span>
+            </div>
+          </div>
+        )
+      }
+
+      {
+        awaitingSelection && job.proposalSnapshot && (
+          <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-4 text-sm space-y-3">
+            <div>
+              <p class="font-semibold text-amber-950">
+                Awaiting client's package &amp; add-on selection
+              </p>
+              <p class="mt-0.5 text-amber-900">
+                Share the client portal link below. Once they pick a package (and any optional add-ons), their contract and payment schedule will generate automatically.
+              </p>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-amber-900">
+                  Offered packages
+                </p>
+                <ul class="mt-1 space-y-1 text-amber-950">
+                  {job.proposalSnapshot.options.map((opt) => (
+                    <li>
+                      {opt.name} — {formatCents(opt.priceCents)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {job.proposalSnapshot.addons.length > 0 && (
+                <div>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-amber-900">
+                    Optional add-ons
+                  </p>
+                  <ul class="mt-1 space-y-1 text-amber-950">
+                    {job.proposalSnapshot.addons.map((addon) => (
+                      <li>
+                        {addon.name} (+{formatCents(addon.priceCents)})
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        )
+      }
 
       <div>
         <p class="mb-2 text-sm font-semibold text-[var(--color-ink-muted)]">Client portal link</p>
@@ -114,7 +201,15 @@ const canSignwellCounterSign =
       </div>
 
       <div class="rounded-lg border border-[var(--color-line)] bg-white p-4">
-        <pre class="whitespace-pre-wrap font-sans text-sm leading-relaxed">{job.contractBody}</pre>
+        {
+          job.contractBody ? (
+            <pre class="whitespace-pre-wrap font-sans text-sm leading-relaxed">{job.contractBody}</pre>
+          ) : (
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Contract will be generated automatically once the client selects their package.
+            </p>
+          )
+        }
       </div>
 
       <div class="grid gap-3 text-sm sm:grid-cols-2">
@@ -172,40 +267,48 @@ const canSignwellCounterSign =
     <aside class="space-y-4">
       <section class="panel">
         <h2 class="mb-3 text-lg font-semibold">Payments</h2>
-        <ul class="space-y-3">
-          {
-            job.payments.map((payment) => (
-              <li class="rounded-lg border border-[var(--color-line)] bg-white p-3 text-sm">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-semibold capitalize">{payment.kind}</span>
-                  <span class:list={["status-pill", payment.status === "completed" ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900"]}>
-                    {payment.status}
-                  </span>
-                </div>
-                <p class="mt-1">{formatCents(payment.amountCents)}</p>
-                {payment.dueAt && (
-                  <p class="text-[var(--color-ink-muted)]">
-                    Due{" "}
-                    {payment.dueAt.toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                      timeZone: workspace.timezone,
-                    })}
-                  </p>
-                )}
-                {payment.status !== "completed" && (
-                  <form class="mt-2" method="POST" action={`/api/jobs/${job.id}/mark-paid`}>
-                    <input type="hidden" name="paymentId" value={payment.id} />
-                    <button class="btn btn-secondary" type="submit">
-                      Mark paid
-                    </button>
-                  </form>
-                )}
-              </li>
-            ))
-          }
-        </ul>
+        {
+          job.payments.length === 0 ? (
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Payments will appear here once the client selects their package in the proposal.
+            </p>
+          ) : (
+            <ul class="space-y-3">
+              {
+                job.payments.map((payment) => (
+                  <li class="rounded-lg border border-[var(--color-line)] bg-white p-3 text-sm">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-semibold capitalize">{payment.kind}</span>
+                      <span class:list={["status-pill", payment.status === "completed" ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900"]}>
+                        {payment.status}
+                      </span>
+                    </div>
+                    <p class="mt-1">{formatCents(payment.amountCents)}</p>
+                    {payment.dueAt && (
+                      <p class="text-[var(--color-ink-muted)]">
+                        Due{" "}
+                        {payment.dueAt.toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                          timeZone: workspace.timezone,
+                        })}
+                      </p>
+                    )}
+                    {payment.status !== "completed" && (
+                      <form class="mt-2" method="POST" action={`/api/jobs/${job.id}/mark-paid`}>
+                        <input type="hidden" name="paymentId" value={payment.id} />
+                        <button class="btn btn-secondary" type="submit">
+                          Mark paid
+                        </button>
+                      </form>
+                    )}
+                  </li>
+                ))
+              }
+            </ul>
+          )
+        }
       </section>
 
       <section class="panel">

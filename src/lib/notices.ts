@@ -51,6 +51,18 @@ export const NOTICE_MESSAGES = {
   template_subject_required: "Email templates require a subject line.",
   template_offset_invalid: "Days offset must be a whole number between 0 and 365.",
   template_sms_too_long: "SMS templates must be 1,600 characters or fewer.",
+  proposal_template_created: "Proposal template created.",
+  proposal_template_updated: "Proposal template updated.",
+  proposal_template_duplicated: "Proposal template duplicated.",
+  proposal_template_deleted: "Proposal template deleted.",
+  proposal_saved:
+    "Selection saved — review your personalized contract and payment schedule below.",
+  proposal_package_required:
+    "Please choose a package option before continuing.",
+  proposal_selection_locked:
+    "Your package selection is locked because the contract is signed or a payment was completed.",
+  proposal_invalid_selection:
+    "Please choose a valid package and add-ons from this proposal.",
 } as const;
 
 export type NoticeCode = keyof typeof NOTICE_MESSAGES;
@@ -70,6 +82,15 @@ export const ERROR_MESSAGES = {
   client_update_failed: "Could not update client. Please check your inputs and try again.",
   client_has_jobs: "Cannot delete a client who has existing jobs.",
   client_not_found: "Client not found.",
+  proposal_template_not_found: "Proposal template not found.",
+  invalid_proposal_template:
+    "Please check the template title, options, and add-ons and try again.",
+  proposal_options_required:
+    "Add at least one required package option to this proposal template.",
+  invalid_payment_schedule:
+    "Please enter valid retainer and final balance terms.",
+  proposal_template_save_failed:
+    "Could not save proposal template. Please try again.",
   unauthorized_workspace:
     "This account does not have access to this studio instance.",
 } as const;

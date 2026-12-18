@@ -88,7 +88,9 @@ const expectedCents = openJobs.reduce((sum, job) => {
                     year: "numeric",
                     timeZone: workspace.timezone,
                   })}
-                  {job.package ? ` · ${describeSchedule(job.paymentSchedule)}` : null}
+                  {job.proposalSnapshot && !job.proposalSelection
+                    ? " · Awaiting package selection"
+                    : ` · ${describeSchedule(job.paymentSchedule)}`}
                 </p>
               </div>
               <span class:list={["status-pill", statusClass(job.status)]}>

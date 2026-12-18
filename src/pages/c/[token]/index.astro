@@ -10,9 +10,14 @@ import { formatCents } from "../../../lib/money";
 import { resolveNotice } from "../../../lib/notices";
 import {
   DEFAULT_QUESTIONNAIRE,
+  addDays,
   describeSchedule,
   nextOpenPayment,
 } from "../../../lib/payments-schedule";
+import {
+  canClientEditProposalSelection,
+  isAwaitingProposalSelection,
+} from "../../../lib/proposals";
 import { getAppContext } from "../../../lib/request";
 import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusLabel } from "../../../lib/status";
@@ -32,7 +37,34 @@ const studioName = workspace.businessName ?? workspace.name;
 const openPayment = nextOpenPayment(job.payments);
 const isCancelled = job.status === "cancelled";
 const questionnaire =
-  job.package?.questionnaireTemplate ?? DEFAULT_QUESTIONNAIRE;
+  job.proposalSnapshot?.questionnaireTemplate ??
+  job.package?.questionnaireTemplate ??
+  DEFAULT_QUESTIONNAIRE;
+
+const snapshot = job.proposalSnapshot;
+const selection = job.proposalSelection;
+const awaitingSelection = isAwaitingProposalSelection(job);
+const canEditSelection = canClientEditProposalSelection(job);
+const editingSelection =
+  Boolean(snapshot) &&
+  canEditSelection &&
+  (awaitingSelection || Astro.url.searchParams.get("edit") === "1");
+
+const selectedOptionId = selection?.packageOptionId ?? "";
+const selectedAddonIds = new Set(selection?.addons.map((a) => a.id) ?? []);
+
+const finalDueDateLabel =
+  job.paymentSchedule.mode === "retainer_then_final"
+    ? addDays(job.eventDate, -job.paymentSchedule.finalDueDaysBefore).toLocaleDateString(
+        "en-US",
+        {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          timeZone: workspace.timezone,
+        },
+      )
+    : "";
 
 const showQuestionnaire =
   !isCancelled &&
@@ -84,6 +116,14 @@ const signwellConfigured = isSignWellConfigured(env);
       </p>
 
       {
+        snapshot?.intro && (
+          <p class="mt-4 whitespace-pre-line text-[var(--color-ink)] leading-relaxed">
+            {snapshot.intro}
+          </p>
+        )
+      }
+
+      {
         notice && (
           <p
             class="mt-4 rounded-lg px-3 py-2 text-sm"
@@ -94,113 +134,301 @@ const signwellConfigured = isSignWellConfigured(env);
         )
       }
 
-      <section class="panel mt-8 space-y-3">
-        <h2 class="text-lg font-semibold">Package</h2>
-        <p>{job.package?.name ?? "Custom package"} — {formatCents(job.packageTotalCents)}</p>
-        <p class="text-sm text-[var(--color-ink-muted)]">
-          {describeSchedule(job.paymentSchedule)}
-        </p>
-      </section>
-
-      <section class="panel mt-4 space-y-4">
-        <h2 class="text-lg font-semibold">Contract</h2>
-        <div class="rounded-lg border border-[var(--color-line)] bg-white p-4">
-          <pre class="whitespace-pre-wrap font-sans text-sm leading-relaxed">{job.contractBody}</pre>
-        </div>
-
-        {
-          job.clientSignedAt ? (
-            <p class="text-sm text-[var(--color-ink-muted)]">
-              Signed by {job.clientSignatureName} on {job.clientSignedAt.toLocaleString()}
-              {job.signwellDocumentId ? " via SignWell" : ""}
-            </p>
-          ) : isCancelled ? (
-            <p class="text-sm text-[var(--color-ink-muted)]">
-              This proposal has been cancelled and can no longer be signed.
-            </p>
-          ) : signwellConfigured ? (
-            <div class="grid gap-3">
-              <form method="POST" action={`/api/c/${safeToken}/signwell/create`}>
-                <button class="btn btn-primary w-fit" type="submit">
-                  Sign with SignWell
-                </button>
-              </form>
-              <details class="text-sm text-[var(--color-ink-muted)]">
-                <summary class="cursor-pointer font-medium text-[var(--color-ink)]">
-                  Or type your name instead
-                </summary>
-                <form class="mt-3 grid gap-3" method="POST" action={`/api/c/${safeToken}/sign`}>
-                  <div class="field">
-                    <label for="signatureName">Type your full name to sign</label>
-                    <input id="signatureName" name="signatureName" maxlength="120" required />
-                  </div>
-                  <button class="btn btn-secondary w-fit" type="submit">Sign contract</button>
-                </form>
-              </details>
-            </div>
-          ) : (
-            <form class="grid gap-3" method="POST" action={`/api/c/${safeToken}/sign`}>
-              <div class="field">
-                <label for="signatureName">Type your full name to sign</label>
-                <input id="signatureName" name="signatureName" maxlength="120" required />
+      {
+        editingSelection && snapshot ? (
+          <form
+            class="panel mt-8 space-y-6"
+            method="POST"
+            action={`/api/c/${safeToken}/proposal`}
+            data-proposal-picker
+            data-schedule={JSON.stringify(job.paymentSchedule)}
+            data-final-due-label={finalDueDateLabel}
+          >
+            <fieldset class="space-y-3">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <legend class="text-lg font-semibold">{snapshot.packageSectionTitle}</legend>
+                <span class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                  Required · Choose one
+                </span>
               </div>
-              <button class="btn btn-primary w-fit" type="submit">Sign contract</button>
-            </form>
-          )
-        }
-      </section>
 
-      <section class="panel mt-4 space-y-4">
-        <h2 class="text-lg font-semibold">Payment</h2>
-        {
-          isCancelled ? (
-            <p class="text-sm text-[var(--color-ink-muted)]">
-              Payments are disabled because this job was cancelled.
-            </p>
-          ) : openPayment ? (
-            <>
-              <p>
-                <span class="capitalize font-semibold">{openPayment.kind}</span>
-                {" "}
-                due: {formatCents(openPayment.amountCents)}
+              <div class="grid gap-3">
+                {snapshot.options.map((opt) => (
+                  <label class="flex cursor-pointer items-start gap-3.5 rounded-xl border border-[var(--color-line)] bg-white p-4 transition-colors has-[:checked]:border-[var(--color-accent)] has-[:checked]:ring-2 has-[:checked]:ring-[var(--color-accent)]/25">
+                    <input
+                      type="radio"
+                      name="packageOptionId"
+                      value={opt.id}
+                      required
+                      checked={selectedOptionId === opt.id}
+                      data-option-name={opt.name}
+                      data-option-price={String(opt.priceCents)}
+                      class="mt-1 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+                    />
+                    <span class="min-w-0 flex-1">
+                      <span class="flex flex-wrap items-baseline justify-between gap-2">
+                        <span class="flex flex-wrap items-center gap-2">
+                          <span class="font-semibold text-[var(--color-ink)]">
+                            {opt.name}
+                          </span>
+                          {opt.badge && (
+                            <span
+                              class="rounded-full px-2 py-0.5 text-xs font-semibold"
+                              style={`background:color-mix(in oklab, ${brand.accentColor} 14%, white);color:${brand.accentColor};`}
+                            >
+                              {opt.badge}
+                            </span>
+                          )}
+                        </span>
+                        <span class="font-semibold text-[var(--color-ink)]">
+                          {formatCents(opt.priceCents)}
+                        </span>
+                      </span>
+                      {opt.description && (
+                        <span class="mt-1 block text-sm text-[var(--color-ink-muted)]">
+                          {opt.description}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            {snapshot.addons.length > 0 && (
+              <fieldset class="space-y-3 border-t border-[var(--color-line)] pt-5">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                  <legend class="text-lg font-semibold">{snapshot.addonsSectionTitle}</legend>
+                  <span class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                    Optional
+                  </span>
+                </div>
+
+                <div class="grid gap-3">
+                  {snapshot.addons.map((addon) => (
+                    <label class="flex cursor-pointer items-start gap-3.5 rounded-xl border border-[var(--color-line)] bg-white p-4 transition-colors has-[:checked]:border-[var(--color-accent)] has-[:checked]:ring-2 has-[:checked]:ring-[var(--color-accent)]/25">
+                      <input
+                        type="checkbox"
+                        name="addonIds"
+                        value={addon.id}
+                        checked={selectedAddonIds.has(addon.id)}
+                        data-addon-name={addon.name}
+                        data-addon-price={String(addon.priceCents)}
+                        class="mt-1 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+                      />
+                      <span class="min-w-0 flex-1">
+                        <span class="flex flex-wrap items-baseline justify-between gap-2">
+                          <span class="font-semibold text-[var(--color-ink)]">
+                            {addon.name}
+                          </span>
+                          <span class="font-semibold text-[var(--color-ink)]">
+                            + {formatCents(addon.priceCents)}
+                          </span>
+                        </span>
+                        {addon.description && (
+                          <span class="mt-1 block text-sm text-[var(--color-ink-muted)]">
+                            {addon.description}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+
+            <div
+              class="rounded-xl border border-[var(--color-line)] bg-white p-4 space-y-2 text-sm"
+              data-proposal-summary
+            >
+              <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                Summary
               </p>
-              {paypalConfigured ? (
-                <form method="POST" action={`/api/c/${safeToken}/paypal/create-order`}>
-                  <input type="hidden" name="paymentId" value={openPayment.id} />
-                  <button class="btn btn-primary" type="submit">
-                    Pay with PayPal
-                  </button>
-                </form>
-              ) : (
-                <p class="text-sm text-[var(--color-ink-muted)]">
-                  Online PayPal checkout will appear here once the photographer connects PayPal.
-                  You can also pay via their usual PayPal invoice link.
-                </p>
-              )}
-            </>
-          ) : (
-            <p class="text-sm text-[var(--color-ink-muted)]">All scheduled payments are complete. Thank you!</p>
-          )
-        }
+              <ul class="space-y-1" data-summary-lines>
+                <li class="text-[var(--color-ink-muted)]">
+                  Select a package above to see your total and payment schedule.
+                </li>
+              </ul>
+              <div class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 text-base font-semibold">
+                <span>Estimated total</span>
+                <span data-summary-total>—</span>
+              </div>
+              <p class="text-xs text-[var(--color-ink-muted)]" data-summary-schedule>
+                {describeSchedule(job.paymentSchedule)}
+              </p>
+            </div>
 
-        <ul class="space-y-2 text-sm">
-          {
-            job.payments.map((payment) => (
-              <li class="flex justify-between gap-3 border-t border-[var(--color-line)] pt-2">
-                <span class="capitalize">
-                  {payment.kind}
-                  {payment.dueAt
-                    ? ` · due ${payment.dueAt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: workspace.timezone })}`
-                    : ""}
-                </span>
-                <span>
-                  {formatCents(payment.amountCents)} · {payment.status}
-                </span>
+            <div class="flex flex-wrap items-center gap-3">
+              <button class="btn btn-primary" type="submit">
+                {selection ? "Update selection" : "Continue to contract & payment"}
+              </button>
+              {selection && (
+                <a class="btn btn-secondary" href={`/c/${safeToken}`}>
+                  Cancel
+                </a>
+              )}
+            </div>
+          </form>
+        ) : selection ? (
+          <section class="panel mt-8 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-lg font-semibold">Your selected package</h2>
+              {canEditSelection && (
+                <a
+                  class="text-sm font-semibold text-[var(--color-accent)] hover:underline"
+                  href={`/c/${safeToken}?edit=1`}
+                >
+                  Change package or add-ons
+                </a>
+              )}
+            </div>
+
+            <ul class="space-y-2 text-sm">
+              <li class="flex items-baseline justify-between gap-3">
+                <span class="font-semibold">{selection.packageName}</span>
+                <span class="font-semibold">{formatCents(selection.packagePriceCents)}</span>
               </li>
-            ))
-          }
-        </ul>
-      </section>
+              {selection.addons.map((addon) => (
+                <li class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                  <span>+ {addon.name}</span>
+                  <span>{formatCents(addon.priceCents)}</span>
+                </li>
+              ))}
+              <li class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 text-base font-semibold">
+                <span>Total</span>
+                <span>{formatCents(job.packageTotalCents)}</span>
+              </li>
+            </ul>
+
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              {describeSchedule(job.paymentSchedule)}
+            </p>
+          </section>
+        ) : (
+          <section class="panel mt-8 space-y-3">
+            <h2 class="text-lg font-semibold">Package</h2>
+            <p>{job.package?.name ?? "Custom package"} — {formatCents(job.packageTotalCents)}</p>
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              {describeSchedule(job.paymentSchedule)}
+            </p>
+          </section>
+        )
+      }
+
+      {
+        awaitingSelection ? (
+          <section id="contract" class="panel mt-4 space-y-2">
+            <h2 class="text-lg font-semibold">Contract &amp; Payment</h2>
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              {isCancelled
+                ? "This proposal has been cancelled."
+                : "Choose your package above to generate your personalized contract and payment schedule."}
+            </p>
+          </section>
+        ) : (
+          <>
+            <section id="contract" class="panel mt-4 space-y-4">
+              <h2 class="text-lg font-semibold">Contract</h2>
+              <div class="rounded-lg border border-[var(--color-line)] bg-white p-4">
+                <pre class="whitespace-pre-wrap font-sans text-sm leading-relaxed">{job.contractBody}</pre>
+              </div>
+
+              {
+                job.clientSignedAt ? (
+                  <p class="text-sm text-[var(--color-ink-muted)]">
+                    Signed by {job.clientSignatureName} on {job.clientSignedAt.toLocaleString()}
+                    {job.signwellDocumentId ? " via SignWell" : ""}
+                  </p>
+                ) : isCancelled ? (
+                  <p class="text-sm text-[var(--color-ink-muted)]">
+                    This proposal has been cancelled and can no longer be signed.
+                  </p>
+                ) : signwellConfigured ? (
+                  <div class="grid gap-3">
+                    <form method="POST" action={`/api/c/${safeToken}/signwell/create`}>
+                      <button class="btn btn-primary w-fit" type="submit">
+                        Sign with SignWell
+                      </button>
+                    </form>
+                    <details class="text-sm text-[var(--color-ink-muted)]">
+                      <summary class="cursor-pointer font-medium text-[var(--color-ink)]">
+                        Or type your name instead
+                      </summary>
+                      <form class="mt-3 grid gap-3" method="POST" action={`/api/c/${safeToken}/sign`}>
+                        <div class="field">
+                          <label for="signatureName">Type your full name to sign</label>
+                          <input id="signatureName" name="signatureName" maxlength="120" required />
+                        </div>
+                        <button class="btn btn-secondary w-fit" type="submit">Sign contract</button>
+                      </form>
+                    </details>
+                  </div>
+                ) : (
+                  <form class="grid gap-3" method="POST" action={`/api/c/${safeToken}/sign`}>
+                    <div class="field">
+                      <label for="signatureName">Type your full name to sign</label>
+                      <input id="signatureName" name="signatureName" maxlength="120" required />
+                    </div>
+                    <button class="btn btn-primary w-fit" type="submit">Sign contract</button>
+                  </form>
+                )
+              }
+            </section>
+
+            <section id="payment" class="panel mt-4 space-y-4">
+              <h2 class="text-lg font-semibold">Payment</h2>
+              {
+                isCancelled ? (
+                  <p class="text-sm text-[var(--color-ink-muted)]">
+                    Payments are disabled because this job was cancelled.
+                  </p>
+                ) : openPayment ? (
+                  <>
+                    <p>
+                      <span class="capitalize font-semibold">{openPayment.kind}</span>
+                      {" "}
+                      due: {formatCents(openPayment.amountCents)}
+                    </p>
+                    {paypalConfigured ? (
+                      <form method="POST" action={`/api/c/${safeToken}/paypal/create-order`}>
+                        <input type="hidden" name="paymentId" value={openPayment.id} />
+                        <button class="btn btn-primary" type="submit">
+                          Pay with PayPal
+                        </button>
+                      </form>
+                    ) : (
+                      <p class="text-sm text-[var(--color-ink-muted)]">
+                        Online PayPal checkout will appear here once the photographer connects PayPal.
+                        You can also pay via their usual PayPal invoice link.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p class="text-sm text-[var(--color-ink-muted)]">All scheduled payments are complete. Thank you!</p>
+                )
+              }
+
+              <ul class="space-y-2 text-sm">
+                {
+                  job.payments.map((payment) => (
+                    <li class="flex justify-between gap-3 border-t border-[var(--color-line)] pt-2">
+                      <span class="capitalize">
+                        {payment.kind}
+                        {payment.dueAt
+                          ? ` · due ${payment.dueAt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: workspace.timezone })}`
+                          : ""}
+                      </span>
+                      <span>
+                        {formatCents(payment.amountCents)} · {payment.status}
+                      </span>
+                    </li>
+                  ))
+                }
+              </ul>
+            </section>
+          </>
+        )
+      }
 
       {
         showQuestionnaire && (
@@ -229,3 +457,100 @@ const signwellConfigured = isSignWellConfigured(env);
     </div>
   </body>
 </html>
+
+<script>
+  type ScheduleData =
+    | { mode: "pay_in_full" }
+    | {
+        mode: "retainer_then_final";
+        retainerType: "fixed" | "percent";
+        retainerValue: number;
+        finalDueDaysBefore: number;
+      };
+
+  const picker = document.querySelector<HTMLFormElement>("[data-proposal-picker]");
+  if (picker) {
+    const summaryLines = picker.querySelector<HTMLUListElement>("[data-summary-lines]");
+    const summaryTotal = picker.querySelector<HTMLElement>("[data-summary-total]");
+    const summarySchedule = picker.querySelector<HTMLElement>("[data-summary-schedule]");
+    const finalDueLabel = picker.dataset.finalDueLabel ?? "";
+
+    let schedule: ScheduleData = { mode: "pay_in_full" };
+    try {
+      schedule = JSON.parse(picker.dataset.schedule ?? "{}");
+    } catch {
+      schedule = { mode: "pay_in_full" };
+    }
+
+    const moneyFmt = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+    });
+    const fmt = (cents: number) => moneyFmt.format(cents / 100);
+
+    const makeLine = (label: string, price: string, muted = false) => {
+      const li = document.createElement("li");
+      li.className = `flex items-baseline justify-between gap-3${muted ? " text-[var(--color-ink-muted)]" : " font-semibold"}`;
+      const left = document.createElement("span");
+      left.textContent = label;
+      const right = document.createElement("span");
+      right.textContent = price;
+      li.appendChild(left);
+      li.appendChild(right);
+      return li;
+    };
+
+    const updateSummary = () => {
+      const selectedPkg = picker.querySelector<HTMLInputElement>(
+        'input[name="packageOptionId"]:checked',
+      );
+      const selectedAddons = Array.from(
+        picker.querySelectorAll<HTMLInputElement>('input[name="addonIds"]:checked'),
+      );
+
+      if (!summaryLines || !summaryTotal || !summarySchedule) return;
+      summaryLines.replaceChildren();
+
+      if (!selectedPkg) {
+        const li = document.createElement("li");
+        li.className = "text-[var(--color-ink-muted)]";
+        li.textContent =
+          "Select a package above to see your total and payment schedule.";
+        summaryLines.appendChild(li);
+        summaryTotal.textContent = "—";
+        return;
+      }
+
+      const pkgName = selectedPkg.dataset.optionName ?? "Package";
+      const pkgCents = Number(selectedPkg.dataset.optionPrice ?? "0") || 0;
+      summaryLines.appendChild(makeLine(pkgName, fmt(pkgCents)));
+
+      let totalCents = pkgCents;
+      for (const addon of selectedAddons) {
+        const addonName = addon.dataset.addonName ?? "Add-on";
+        const addonCents = Number(addon.dataset.addonPrice ?? "0") || 0;
+        totalCents += addonCents;
+        summaryLines.appendChild(makeLine(`+ ${addonName}`, fmt(addonCents), true));
+      }
+
+      summaryTotal.textContent = fmt(totalCents);
+
+      if (schedule.mode === "pay_in_full") {
+        summarySchedule.textContent = `${fmt(totalCents)} due in full on booking.`;
+      } else {
+        const retainerCents =
+          schedule.retainerType === "fixed"
+            ? Math.min(schedule.retainerValue, totalCents)
+            : Math.round((totalCents * schedule.retainerValue) / 100);
+        const finalCents = Math.max(totalCents - retainerCents, 0);
+        const duePart = finalDueLabel
+          ? `due ${finalDueLabel}`
+          : `due ${schedule.finalDueDaysBefore} days before event`;
+        summarySchedule.textContent = `${fmt(retainerCents)} retainer due to book · ${fmt(finalCents)} remaining balance ${duePart}.`;
+      }
+    };
+
+    picker.addEventListener("change", updateSummary);
+    updateSummary();
+  }
+</script>

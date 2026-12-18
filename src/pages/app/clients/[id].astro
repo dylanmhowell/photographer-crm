@@ -8,6 +8,10 @@ import {
 import { formatCents } from "../../../lib/money";
 import { resolveError, resolveNotice } from "../../../lib/notices";
 import { balanceDueCents, describeSchedule } from "../../../lib/payments-schedule";
+import {
+  isAwaitingProposalSelection,
+  proposalPriceRange,
+} from "../../../lib/proposals";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { statusClass, statusLabel } from "../../../lib/status";
 
@@ -164,7 +168,13 @@ const error = resolveError(Astro.url.searchParams.get("error"));
                             year: "numeric",
                             timeZone: workspace.timezone,
                           })}
-                          {job.package ? ` · ${job.package.name}` : ""}
+                          {job.package
+                            ? ` · ${job.package.name}`
+                            : job.proposalSelection
+                              ? ` · ${job.proposalSelection.packageName}`
+                              : job.proposalSnapshot
+                                ? ` · ${job.proposalSnapshot.templateName}`
+                                : ""}
                         </p>
                       </div>
                       <span class:list={["status-pill", statusClass(job.status)]}>
@@ -174,11 +184,21 @@ const error = resolveError(Astro.url.searchParams.get("error"));
 
                     <div class="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-line)] pt-3 text-xs text-[var(--color-ink-muted)]">
                       <div>
-                        <span>{formatCents(job.packageTotalCents)} total</span>
-                        {" · "}
-                        <span>{formatCents(balance)} due</span>
-                        {" · "}
-                        <span>{describeSchedule(job.paymentSchedule)}</span>
+                        {isAwaitingProposalSelection(job) && job.proposalSnapshot ? (
+                          <>
+                            <span>Awaiting selection ({proposalPriceRange(job.proposalSnapshot.options)})</span>
+                            {" · "}
+                            <span>{describeSchedule(job.paymentSchedule)}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{formatCents(job.packageTotalCents)} total</span>
+                            {" · "}
+                            <span>{formatCents(balance)} due</span>
+                            {" · "}
+                            <span>{describeSchedule(job.paymentSchedule)}</span>
+                          </>
+                        )}
                       </div>
                       <div class="flex flex-wrap gap-3 text-sm">
                         <a
