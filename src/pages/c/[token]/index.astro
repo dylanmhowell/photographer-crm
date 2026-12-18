@@ -5,12 +5,18 @@ import {
   googleFontsHref,
   resolveBrand,
 } from "../../../lib/brand";
+import {
+  getGalleryProvider,
+  isGalleryExpired,
+  isGalleryLockedByPayment,
+} from "../../../lib/galleries";
 import { getJobByClientToken } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
 import { resolveNotice } from "../../../lib/notices";
 import {
   DEFAULT_QUESTIONNAIRE,
   addDays,
+  balanceDueCents,
   describeSchedule,
   nextOpenPayment,
 } from "../../../lib/payments-schedule";
@@ -19,6 +25,7 @@ import {
   isAwaitingProposalSelection,
 } from "../../../lib/proposals";
 import { getAppContext } from "../../../lib/request";
+import { sanitizePublicHttpsUrl } from "../../../lib/security";
 import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusLabel } from "../../../lib/status";
 
@@ -74,6 +81,13 @@ const showQuestionnaire =
 const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET);
 const signwellConfigured = isSignWellConfigured(env);
+
+const showGallery = !isCancelled && Boolean(job.gallerySharedAt && job.galleryUrl);
+const galleryLocked = showGallery && isGalleryLockedByPayment(job);
+const galleryExpired = showGallery && isGalleryExpired(job.galleryExpiresAt);
+const galleryProviderMeta = getGalleryProvider(job.galleryProvider);
+const galleryCoverUrl = sanitizePublicHttpsUrl(job.galleryCoverImageUrl);
+const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
 ---
 
 <!doctype html>
@@ -85,7 +99,7 @@ const signwellConfigured = isSignWellConfigured(env);
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href={googleFontsHref(brand)} rel="stylesheet" />
-    <title>{studioName} · Proposal</title>
+    <title>{studioName} · {showGallery ? "Client Portal & Gallery" : "Proposal"}</title>
   </head>
   <body>
     <div class="mx-auto max-w-2xl px-4 py-10">
@@ -131,6 +145,151 @@ const signwellConfigured = isSignWellConfigured(env);
           >
             {notice}
           </p>
+        )
+      }
+
+      {
+        showGallery && (
+          <section id="gallery" class="panel mt-8 space-y-4 overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  class="rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide"
+                  style={`background:color-mix(in oklab, ${brand.accentColor} 14%, white);color:${brand.accentColor};`}
+                >
+                  Final gallery ready
+                </span>
+                {galleryProviderMeta.id !== "other" && (
+                  <span class="text-xs font-medium text-[var(--color-ink-muted)]">
+                    Hosted on {galleryProviderMeta.name}
+                  </span>
+                )}
+              </div>
+              {job.galleryExpiresAt && (
+                <span class="text-xs text-[var(--color-ink-muted)]">
+                  {galleryExpired ? "Expired " : "Available through "}
+                  {job.galleryExpiresAt.toLocaleDateString("en-US", {
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric",
+                    timeZone: workspace.timezone,
+                  })}
+                </span>
+              )}
+            </div>
+
+            {galleryLocked ? (
+              <div class="space-y-4">
+                <div>
+                  <h2 class="font-display text-2xl font-semibold tracking-tight">
+                    Your photos are ready to unlock
+                  </h2>
+                  {job.galleryMessage && (
+                    <p class="mt-2 whitespace-pre-line text-sm text-[var(--color-ink)] leading-relaxed">
+                      {job.galleryMessage}
+                    </p>
+                  )}
+                  <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+                    Complete your remaining balance of{" "}
+                    <strong class="text-[var(--color-ink)]">
+                      {formatCents(remainingBalance)}
+                    </strong>{" "}
+                    below to unlock instant access to your final gallery.
+                  </p>
+                </div>
+                <a class="btn btn-primary w-fit" href="#payment">
+                  Complete payment to unlock
+                </a>
+              </div>
+            ) : (
+              <div class="space-y-4">
+                {galleryCoverUrl && (
+                  <a
+                    href={`/api/c/${safeToken}/gallery`}
+                    target="_blank"
+                    rel="noreferrer"
+                    class="block overflow-hidden rounded-xl border border-[var(--color-line)] bg-white"
+                  >
+                    <img
+                      src={galleryCoverUrl}
+                      alt={`${job.title} gallery cover`}
+                      class="max-h-80 w-full object-cover transition-transform duration-300 hover:scale-[1.01]"
+                    />
+                  </a>
+                )}
+
+                <div>
+                  <h2 class="font-display text-2xl font-semibold tracking-tight">
+                    Your final image gallery
+                  </h2>
+                  {job.galleryMessage && (
+                    <p class="mt-2 whitespace-pre-line text-sm text-[var(--color-ink)] leading-relaxed">
+                      {job.galleryMessage}
+                    </p>
+                  )}
+                </div>
+
+                {(job.galleryPassword || job.galleryDownloadPin) && (
+                  <div class="grid gap-3 sm:grid-cols-2">
+                    {job.galleryPassword && (
+                      <div class="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-line)] bg-white px-3.5 py-2.5 text-sm">
+                        <div class="min-w-0">
+                          <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                            Gallery password
+                          </p>
+                          <p class="truncate font-mono font-semibold text-[var(--color-ink)]">
+                            {job.galleryPassword}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          class="btn btn-secondary shrink-0 px-2.5 py-1 text-xs"
+                          data-copy-value={job.galleryPassword}
+                        >
+                          Copy
+                        </button>
+                      </div>
+                    )}
+                    {job.galleryDownloadPin && (
+                      <div class="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-line)] bg-white px-3.5 py-2.5 text-sm">
+                        <div class="min-w-0">
+                          <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                            Download PIN
+                          </p>
+                          <p class="truncate font-mono font-semibold text-[var(--color-ink)]">
+                            {job.galleryDownloadPin}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          class="btn btn-secondary shrink-0 px-2.5 py-1 text-xs"
+                          data-copy-value={job.galleryDownloadPin}
+                        >
+                          Copy
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div class="flex flex-wrap items-center gap-3 pt-1">
+                  <a
+                    class="btn btn-primary"
+                    href={`/api/c/${safeToken}/gallery`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open your gallery ↗
+                  </a>
+                  {galleryExpired && (
+                    <span class="text-xs text-[var(--color-ink-muted)]">
+                      This link may have expired — contact {studioName} if you need access restored.
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
         )
       }
 
@@ -553,4 +712,21 @@ const signwellConfigured = isSignWellConfigured(env);
     picker.addEventListener("change", updateSummary);
     updateSummary();
   }
+
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-value]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const value = btn.dataset.copyValue ?? "";
+      if (!value) return;
+      try {
+        await navigator.clipboard.writeText(value);
+        const original = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => {
+          btn.textContent = original || "Copy";
+        }, 1600);
+      } catch {
+        // Fallback: no-op if clipboard is unavailable
+      }
+    });
+  });
 </script>

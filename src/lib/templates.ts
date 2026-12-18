@@ -28,7 +28,13 @@ export type TemplateVarKey =
   | "paymentAmount"
   | "paymentDueDate"
   | "balanceDue"
-  | "packageTotal";
+  | "packageTotal"
+  | "galleryUrl"
+  | "galleryProvider"
+  | "galleryPassword"
+  | "galleryDownloadPin"
+  | "galleryExpiresAt"
+  | "galleryMessage";
 
 export type TemplateVars = Record<TemplateVarKey, string>;
 
@@ -106,6 +112,42 @@ export const TEMPLATE_MERGE_FIELDS: readonly MergeFieldMeta[] = [
     label: "Package total",
     example: "$4,500.00",
   },
+  {
+    key: "galleryUrl",
+    token: "{{galleryUrl}}",
+    label: "Gallery link",
+    example: "https://studio.pic-time.com/alex-wedding",
+  },
+  {
+    key: "galleryProvider",
+    token: "{{galleryProvider}}",
+    label: "Gallery provider",
+    example: "Pic-Time",
+  },
+  {
+    key: "galleryPassword",
+    token: "{{galleryPassword}}",
+    label: "Gallery password",
+    example: "rivera2026",
+  },
+  {
+    key: "galleryDownloadPin",
+    token: "{{galleryDownloadPin}}",
+    label: "Download PIN",
+    example: "4821",
+  },
+  {
+    key: "galleryExpiresAt",
+    token: "{{galleryExpiresAt}}",
+    label: "Gallery expiry",
+    example: "April 17, 2027",
+  },
+  {
+    key: "galleryMessage",
+    token: "{{galleryMessage}}",
+    label: "Gallery note",
+    example: "It was such a joy capturing your day!",
+  },
 ] as const;
 
 export function buildSampleTemplateVars(studioName: string): TemplateVars {
@@ -121,6 +163,12 @@ export function buildSampleTemplateVars(studioName: string): TemplateVars {
     paymentDueDate: "September 17, 2026",
     balanceDue: "$3,000.00",
     packageTotal: "$4,500.00",
+    galleryUrl: "https://studio.pic-time.com/alex-wedding",
+    galleryProvider: "Pic-Time",
+    galleryPassword: "rivera2026",
+    galleryDownloadPin: "4821",
+    galleryExpiresAt: "April 17, 2027",
+    galleryMessage: "It was such a joy capturing your day!",
   };
 }
 
@@ -142,6 +190,12 @@ export const TRIGGER_OPTIONS: readonly TriggerMeta[] = [
     value: "final_payment_reminder",
     label: "Final payment reminder",
     description: "Uses each package's reminder timing before the final balance due date.",
+    needsOffsetDays: false,
+  },
+  {
+    value: "gallery_ready",
+    label: "Gallery delivery",
+    description: "Sends when you share a job's final image gallery with the client.",
     needsOffsetDays: false,
   },
   {
@@ -216,6 +270,26 @@ export const SYSTEM_TEMPLATE_DEFAULTS: readonly SystemTemplateDefault[] = [
     body: "{{businessName}}: Final payment of {{paymentAmount}} is due {{paymentDueDate}}. Pay here: {{portalUrl}}",
     ctaLabel: null,
   },
+  {
+    systemKey: "gallery_ready:email",
+    name: "Final gallery ready (Email)",
+    channel: "email",
+    trigger: "gallery_ready",
+    offsetDays: null,
+    subject: "Your final gallery is ready — {{jobTitle}}",
+    body: "Hi {{clientFirstName}},\n\nYour final image gallery for {{jobTitle}} is ready to view and download!\n\n{{galleryMessage}}",
+    ctaLabel: "View your gallery",
+  },
+  {
+    systemKey: "gallery_ready:sms",
+    name: "Final gallery ready (SMS)",
+    channel: "sms",
+    trigger: "gallery_ready",
+    offsetDays: null,
+    subject: null,
+    body: "{{businessName}}: Your final gallery for {{jobTitle}} is ready! View it here: {{portalUrl}}",
+    ctaLabel: null,
+  },
 ] as const;
 
 export function findSystemTemplateDefault(
@@ -280,6 +354,8 @@ export function describeTrigger(
       return "Package questionnaire schedule";
     case "final_payment_reminder":
       return "Package final payment schedule";
+    case "gallery_ready":
+      return "When final gallery is shared";
     case "before_event": {
       const days = offsetDays ?? 1;
       if (days === 0) return "Day of event";
@@ -355,6 +431,14 @@ export function buildJobTemplateVars(opts: {
   payments: { kind: string; status: string; amountCents: number; dueAt: Date | null }[];
   portalUrl: string;
   focusPayment?: { amountCents: number; dueAt: Date | null } | null;
+  gallery?: {
+    url?: string | null;
+    providerName?: string | null;
+    password?: string | null;
+    downloadPin?: string | null;
+    expiresAt?: Date | null;
+    message?: string | null;
+  } | null;
 }): TemplateVars {
   const firstName = opts.clientName.trim().split(/\s+/)[0] || opts.clientName;
   const targetPayment =
@@ -396,6 +480,14 @@ export function buildJobTemplateVars(opts: {
     paymentDueDate: targetPayment?.dueAt ? formatDate(targetPayment.dueAt, false) : "",
     balanceDue: formatCents(balance),
     packageTotal: formatCents(opts.packageTotalCents),
+    galleryUrl: opts.gallery?.url ?? "",
+    galleryProvider: opts.gallery?.providerName ?? "",
+    galleryPassword: opts.gallery?.password ?? "",
+    galleryDownloadPin: opts.gallery?.downloadPin ?? "",
+    galleryExpiresAt: opts.gallery?.expiresAt
+      ? formatDate(opts.gallery.expiresAt, false)
+      : "",
+    galleryMessage: opts.gallery?.message ?? "",
   };
 }
 
@@ -405,6 +497,7 @@ const rawTemplateFormSchema = z.object({
   trigger: z.enum([
     "questionnaire",
     "final_payment_reminder",
+    "gallery_ready",
     "before_event",
     "after_event",
     "manual",

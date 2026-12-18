@@ -43,6 +43,13 @@
       "when": 1797615910476,
       "tag": "0005_keen_iron_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797616262438,
+      "tag": "0006_tearful_living_tribunal",
+      "breakpoints": true
     }
   ]
 }

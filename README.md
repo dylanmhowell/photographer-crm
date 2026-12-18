@@ -115,8 +115,17 @@ The client portal shows **Sign with SignWell**; after the client signs, the job 
 
 ## Email & SMS
 
-- **Resend** — set `RESEND_API_KEY` for questionnaire + final-payment emails (daily cron).
-- **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, the same cron also texts clients who have a phone on the job. Without Twilio, SMS is skipped (no error).
+- **Resend** — set `RESEND_API_KEY` for questionnaire, final-payment, and gallery-delivery emails.
+- **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, automations and gallery delivery also text clients who have a phone on the job. Without Twilio, SMS is skipped (no error).
+
+## Final image galleries (Pic-Time & other providers)
+
+Each job has a **Final image gallery** section that works with any HTTPS gallery provider (**Pic-Time**, **Pixieset**, **ShootProof**, **CloudSpot**, **SmugMug**, **Pass Gallery**, **Google Drive**, **Dropbox**, or custom studio domains):
+
+- Paste any gallery URL (auto-detects provider and optionally fetches the `og:image` cover photo), plus optional access password, download PIN, expiration date, and personal note.
+- Optionally **require full payment** before unlocking the link and credentials on the client portal.
+- Track when the client clicks through from the portal, and customize the delivery email/SMS copy under **Settings → Message templates**.
+- **Pic-Time / Zapier automation (optional):** Pic-Time does not offer a public REST API, so you can connect Pic-Time's Zapier integration (or Make / custom scripts for any provider) to `POST /api/webhooks/gallery` using `Authorization: Bearer <GALLERY_WEBHOOK_SECRET>`. See **Settings → Gallery delivery** for the payload example.
 
 ## Contributing
 
