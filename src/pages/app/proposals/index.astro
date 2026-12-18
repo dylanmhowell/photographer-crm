@@ -1,0 +1,161 @@
+---
+import { asc, eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { proposalTemplates } from "../../../db/schema";
+import { resolveError, resolveNotice } from "../../../lib/notices";
+import { describeSchedule } from "../../../lib/payments-schedule";
+import { proposalPriceRange } from "../../../lib/proposals";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+const templates = await db.query.proposalTemplates.findMany({
+  where: eq(proposalTemplates.workspaceId, workspace.id),
+  orderBy: [asc(proposalTemplates.sortOrder), asc(proposalTemplates.createdAt)],
+});
+
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const error = resolveError(Astro.url.searchParams.get("error"));
+---
+
+<AppLayout title="Proposals" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight">
+        Proposal templates
+      </h1>
+      <p class="mt-1 max-w-2xl text-[var(--color-ink-muted)]">
+        Build reusable proposals with a required package picker (like hours of wedding coverage)
+        and optional add-ons (like an engagement session or rehearsal dinner).
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a class="btn btn-primary" href="/app/proposals/new">New proposal template</a>
+    </div>
+  </div>
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+  {
+    error && (
+      <p class="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>
+    )
+  }
+
+  {
+    templates.length === 0 ? (
+      <section class="panel max-w-2xl space-y-4">
+        <div>
+          <h2 class="text-lg font-semibold">Create your first proposal template</h2>
+          <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+            Start from scratch, or load a ready-to-edit Wedding Proposal with 6/8/10 hour
+            coverage options and optional Engagement Session &amp; Rehearsal Dinner add-ons.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-3">
+          <form method="POST" action="/api/proposals">
+            <input type="hidden" name="intent" value="seed_wedding" />
+            <button class="btn btn-primary" type="submit">
+              Create Wedding Proposal example
+            </button>
+          </form>
+          <a class="btn btn-secondary" href="/app/proposals/new">
+            Build from scratch
+          </a>
+        </div>
+      </section>
+    ) : (
+      <div class="grid gap-4 md:grid-cols-2">
+        {templates.map((tpl) => (
+          <article class="panel flex flex-col justify-between gap-4">
+            <div class="space-y-3">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="font-display text-xl font-semibold">{tpl.name}</h2>
+                    {!tpl.active && (
+                      <span class="status-pill bg-stone-200 text-stone-700">Inactive</span>
+                    )}
+                  </div>
+                  <p class="mt-1 text-sm font-semibold text-[var(--color-accent)]">
+                    {proposalPriceRange(tpl.options)} · {describeSchedule(tpl.paymentSchedule)}
+                  </p>
+                </div>
+              </div>
+
+              {tpl.intro && (
+                <p class="text-sm text-[var(--color-ink-muted)]">{tpl.intro}</p>
+              )}
+
+              <div class="grid gap-3 rounded-xl border border-[var(--color-line)] bg-white p-3.5 text-sm sm:grid-cols-2">
+                <div>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                    Required packages ({tpl.options.length})
+                  </p>
+                  <ul class="mt-1.5 space-y-1">
+                    {tpl.options.map((opt) => (
+                      <li class="flex items-baseline justify-between gap-2">
+                        <span class="truncate">{opt.name}</span>
+                        <span class="shrink-0 font-semibold">
+                          ${(opt.priceCents / 100).toLocaleString("en-US", {
+                            minimumFractionDigits: opt.priceCents % 100 === 0 ? 0 : 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                    Optional add-ons ({tpl.addons.length})
+                  </p>
+                  {tpl.addons.length === 0 ? (
+                    <p class="mt-1.5 text-[var(--color-ink-muted)]">None</p>
+                  ) : (
+                    <ul class="mt-1.5 space-y-1">
+                      {tpl.addons.map((addon) => (
+                        <li class="flex items-baseline justify-between gap-2">
+                          <span class="truncate">{addon.name}</span>
+                          <span class="shrink-0 text-[var(--color-ink-muted)]">
+                            +${(addon.priceCents / 100).toLocaleString("en-US", {
+                              minimumFractionDigits: addon.priceCents % 100 === 0 ? 0 : 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 border-t border-[var(--color-line)] pt-3">
+              {tpl.active && (
+                <a
+                  class="btn btn-primary"
+                  href={`/app/jobs/new?templateId=${encodeURIComponent(tpl.id)}`}
+                >
+                  Send to client
+                </a>
+              )}
+              <a
+                class="btn btn-secondary"
+                href={`/app/proposals/${encodeURIComponent(tpl.id)}`}
+              >
+                Edit template
+              </a>
+            </div>
+          </article>
+        ))}
+      </div>
+    )
+  }
+</AppLayout>

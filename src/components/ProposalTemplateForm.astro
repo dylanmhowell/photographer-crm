@@ -1,0 +1,550 @@
+---
+import type {
+  PackageAutomations,
+  PaymentSchedule,
+  ProposalAddonOption,
+  ProposalPackageOption,
+} from "../db/schema";
+
+type Props = {
+  action: string;
+  submitLabel: string;
+  cancelHref: string;
+  initial: {
+    name: string;
+    intro: string | null;
+    packageSectionTitle: string;
+    addonsSectionTitle: string;
+    options: ProposalPackageOption[];
+    addons: ProposalAddonOption[];
+    paymentSchedule: PaymentSchedule;
+    automations: PackageAutomations;
+    contractBody: string | null;
+    active: boolean;
+  };
+};
+
+const { action, submitLabel, cancelHref, initial } = Astro.props;
+
+function centsToDollarString(cents: number): string {
+  const dollars = cents / 100;
+  return Number.isInteger(dollars) ? String(dollars) : dollars.toFixed(2);
+}
+
+const isRetainer = initial.paymentSchedule.mode === "retainer_then_final";
+const retainerType =
+  initial.paymentSchedule.mode === "retainer_then_final"
+    ? initial.paymentSchedule.retainerType
+    : "fixed";
+const retainerValueDisplay =
+  initial.paymentSchedule.mode === "retainer_then_final"
+    ? initial.paymentSchedule.retainerType === "fixed"
+      ? centsToDollarString(initial.paymentSchedule.retainerValue)
+      : String(initial.paymentSchedule.retainerValue)
+    : "1500";
+const finalDueDaysBefore =
+  initial.paymentSchedule.mode === "retainer_then_final"
+    ? initial.paymentSchedule.finalDueDaysBefore
+    : 30;
+---
+
+<form class="grid max-w-3xl gap-6" method="POST" action={action}>
+  <section class="panel grid gap-4">
+    <div>
+      <h2 class="text-lg font-semibold">Proposal details</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Clients see the welcome note, choose one required package, and optionally select add-ons before signing.
+      </p>
+    </div>
+
+    <div class="field">
+      <label for="name">Template name</label>
+      <input
+        id="name"
+        name="name"
+        required
+        maxlength="120"
+        placeholder="e.g. Wedding Proposal"
+        value={initial.name}
+      />
+    </div>
+
+    <div class="field">
+      <label for="intro">Welcome note shown to clients (optional)</label>
+      <textarea
+        id="intro"
+        name="intro"
+        rows="3"
+        maxlength="4000"
+        placeholder="Thank you for inquiring! Choose the coverage that best fits your day and add any extras below."
+      >{initial.intro ?? ""}</textarea>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="packageSectionTitle">Package picker heading</label>
+        <input
+          id="packageSectionTitle"
+          name="packageSectionTitle"
+          maxlength="120"
+          value={initial.packageSectionTitle}
+          placeholder="Choose your coverage"
+        />
+      </div>
+      <div class="field">
+        <label for="addonsSectionTitle">Add-ons heading</label>
+        <input
+          id="addonsSectionTitle"
+          name="addonsSectionTitle"
+          maxlength="120"
+          value={initial.addonsSectionTitle}
+          placeholder="Optional add-ons"
+        />
+      </div>
+    </div>
+
+    <label class="inline-flex w-fit items-center gap-2 text-sm font-semibold">
+      <input
+        type="checkbox"
+        name="active"
+        checked={initial.active}
+        class="h-4 w-4 accent-[var(--color-accent)]"
+      />
+      Active (available when sending a new proposal)
+    </label>
+  </section>
+
+  <section class="panel grid gap-4">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="text-lg font-semibold">Required package options</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Clients must select exactly one option (for example, 6, 8, or 10 hours of wedding coverage).
+        </p>
+      </div>
+      <button type="button" class="btn btn-secondary" data-add-option>
+        + Add package option
+      </button>
+    </div>
+
+    <div class="grid gap-3" data-options-list>
+      {
+        initial.options.map((opt) => (
+          <div class="rounded-xl border border-[var(--color-line)] bg-white p-4 grid gap-3" data-option-row>
+            <input type="hidden" name="optionId" value={opt.id} />
+            <div class="grid gap-3 sm:grid-cols-[1.5fr_0.8fr_0.9fr]">
+              <div class="field">
+                <label>Package name</label>
+                <input
+                  name="optionName"
+                  required
+                  maxlength="120"
+                  placeholder="e.g. 8 Hours of Coverage"
+                  value={opt.name}
+                />
+              </div>
+              <div class="field">
+                <label>Price ($)</label>
+                <input
+                  name="optionPrice"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  placeholder="4500"
+                  value={centsToDollarString(opt.priceCents)}
+                />
+              </div>
+              <div class="field">
+                <label>Badge (optional)</label>
+                <input
+                  name="optionBadge"
+                  maxlength="40"
+                  placeholder="Most popular"
+                  value={opt.badge ?? ""}
+                />
+              </div>
+            </div>
+            <div class="field">
+              <label>Description (optional)</label>
+              <textarea
+                name="optionDescription"
+                rows="2"
+                maxlength="500"
+                placeholder="What's included in this tier?"
+              >{opt.description ?? ""}</textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>
+                Move up
+              </button>
+              <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-down>
+                Move down
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary py-1.5 text-xs text-rose-800 hover:border-rose-300"
+                data-remove-row
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+  </section>
+
+  <section class="panel grid gap-4">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="text-lg font-semibold">Optional add-ons</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Clients can check any number of extras (for example, Engagement Session or Rehearsal Dinner Coverage).
+        </p>
+      </div>
+      <button type="button" class="btn btn-secondary" data-add-addon>
+        + Add optional add-on
+      </button>
+    </div>
+
+    <div class="grid gap-3" data-addons-list>
+      {
+        initial.addons.map((addon) => (
+          <div class="rounded-xl border border-[var(--color-line)] bg-white p-4 grid gap-3" data-addon-row>
+            <input type="hidden" name="addonId" value={addon.id} />
+            <div class="grid gap-3 sm:grid-cols-[1.8fr_0.9fr]">
+              <div class="field">
+                <label>Add-on name</label>
+                <input
+                  name="addonName"
+                  required
+                  maxlength="120"
+                  placeholder="e.g. Engagement Session"
+                  value={addon.name}
+                />
+              </div>
+              <div class="field">
+                <label>Price ($)</label>
+                <input
+                  name="addonPrice"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  placeholder="650"
+                  value={centsToDollarString(addon.priceCents)}
+                />
+              </div>
+            </div>
+            <div class="field">
+              <label>Description (optional)</label>
+              <textarea
+                name="addonDescription"
+                rows="2"
+                maxlength="500"
+                placeholder="Briefly describe this add-on."
+              >{addon.description ?? ""}</textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>
+                Move up
+              </button>
+              <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-down>
+                Move down
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary py-1.5 text-xs text-rose-800 hover:border-rose-300"
+                data-remove-row
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+    <p
+      class:list={[
+        "text-sm text-[var(--color-ink-muted)]",
+        initial.addons.length > 0 && "hidden",
+      ]}
+      data-addons-empty
+    >
+      No optional add-ons yet. Click "+ Add optional add-on" to offer extras like an engagement session or rehearsal dinner.
+    </p>
+  </section>
+
+  <section class="panel grid gap-4">
+    <div>
+      <h2 class="text-lg font-semibold">Payment schedule &amp; automations</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Applied automatically to the client's combined package + add-ons total once they choose.
+      </p>
+    </div>
+
+    <div class="field">
+      <label for="paymentMode">Payment schedule</label>
+      <select id="paymentMode" name="paymentMode">
+        <option value="retainer_then_final" selected={isRetainer}>
+          Retainer to book + final balance before the event
+        </option>
+        <option value="pay_in_full" selected={!isRetainer}>
+          Pay in full on booking
+        </option>
+      </select>
+    </div>
+
+    <div
+      class:list={["grid gap-4 sm:grid-cols-3", !isRetainer && "hidden"]}
+      data-retainer-fields
+    >
+      <div class="field">
+        <label for="retainerType">Retainer type</label>
+        <select id="retainerType" name="retainerType">
+          <option value="fixed" selected={retainerType === "fixed"}>
+            Fixed dollar amount ($)
+          </option>
+          <option value="percent" selected={retainerType === "percent"}>
+            Percentage of total (%)
+          </option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="retainerValue" data-retainer-label>
+          {retainerType === "fixed" ? "Retainer amount ($)" : "Retainer percent (%)"}
+        </label>
+        <input
+          id="retainerValue"
+          name="retainerValue"
+          type="number"
+          min="1"
+          step={retainerType === "fixed" ? "0.01" : "1"}
+          value={retainerValueDisplay}
+        />
+      </div>
+      <div class="field">
+        <label for="finalDueDaysBefore">Final balance due (days before)</label>
+        <input
+          id="finalDueDaysBefore"
+          name="finalDueDaysBefore"
+          type="number"
+          min="0"
+          max="365"
+          step="1"
+          value={finalDueDaysBefore}
+        />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="questionnaireDaysBefore">Send questionnaire (days before event)</label>
+        <input
+          id="questionnaireDaysBefore"
+          name="questionnaireDaysBefore"
+          type="number"
+          min="0"
+          max="365"
+          step="1"
+          placeholder="Leave blank to disable"
+          value={initial.automations.questionnaireDaysBefore ?? ""}
+        />
+      </div>
+      <div class="field">
+        <label for="finalReminderDaysBeforeDue">Final payment reminder (days before due)</label>
+        <input
+          id="finalReminderDaysBeforeDue"
+          name="finalReminderDaysBeforeDue"
+          type="number"
+          min="0"
+          max="90"
+          step="1"
+          value={initial.automations.finalReminderDaysBeforeDue}
+        />
+      </div>
+    </div>
+  </section>
+
+  <section class="panel grid gap-4">
+    <div>
+      <h2 class="text-lg font-semibold">Contract template override (optional)</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Leave blank to use your studio's default contract from Settings. Generated after the client selects their package and add-ons.
+      </p>
+    </div>
+
+    <div class="field">
+      <label for="contractBody">Contract body</label>
+      <textarea
+        id="contractBody"
+        name="contractBody"
+        rows="8"
+        maxlength="50000"
+        placeholder="Leave blank to use your default studio contract..."
+      >{initial.contractBody ?? ""}</textarea>
+      <p class="text-xs text-[var(--color-ink-muted)]">
+        Merge fields: {"{{businessName}}"}, {"{{clientName}}"}, {"{{eventDate}}"}, {"{{packageName}}"}, {"{{selectedAddons}}"}, {"{{packageTotal}}"}, {"{{paymentTerms}}"}
+      </p>
+    </div>
+  </section>
+
+  <div class="flex flex-wrap gap-3">
+    <button class="btn btn-primary" type="submit">{submitLabel}</button>
+    <a class="btn btn-secondary" href={cancelHref}>Cancel</a>
+  </div>
+
+  <template data-option-template>
+    <div class="rounded-xl border border-[var(--color-line)] bg-white p-4 grid gap-3" data-option-row>
+      <input type="hidden" name="optionId" value="" />
+      <div class="grid gap-3 sm:grid-cols-[1.5fr_0.8fr_0.9fr]">
+        <div class="field">
+          <label>Package name</label>
+          <input name="optionName" required maxlength="120" placeholder="e.g. 8 Hours of Coverage" />
+        </div>
+        <div class="field">
+          <label>Price ($)</label>
+          <input name="optionPrice" type="number" min="0" step="0.01" required placeholder="4500" />
+        </div>
+        <div class="field">
+          <label>Badge (optional)</label>
+          <input name="optionBadge" maxlength="40" placeholder="Most popular" />
+        </div>
+      </div>
+      <div class="field">
+        <label>Description (optional)</label>
+        <textarea name="optionDescription" rows="2" maxlength="500" placeholder="What's included in this tier?"></textarea>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>Move up</button>
+        <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-down>Move down</button>
+        <button type="button" class="btn btn-secondary py-1.5 text-xs text-rose-800 hover:border-rose-300" data-remove-row>Remove</button>
+      </div>
+    </div>
+  </template>
+
+  <template data-addon-template>
+    <div class="rounded-xl border border-[var(--color-line)] bg-white p-4 grid gap-3" data-addon-row>
+      <input type="hidden" name="addonId" value="" />
+      <div class="grid gap-3 sm:grid-cols-[1.8fr_0.9fr]">
+        <div class="field">
+          <label>Add-on name</label>
+          <input name="addonName" required maxlength="120" placeholder="e.g. Engagement Session" />
+        </div>
+        <div class="field">
+          <label>Price ($)</label>
+          <input name="addonPrice" type="number" min="0" step="0.01" required placeholder="650" />
+        </div>
+      </div>
+      <div class="field">
+        <label>Description (optional)</label>
+        <textarea name="addonDescription" rows="2" maxlength="500" placeholder="Briefly describe this add-on."></textarea>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>Move up</button>
+        <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-down>Move down</button>
+        <button type="button" class="btn btn-secondary py-1.5 text-xs text-rose-800 hover:border-rose-300" data-remove-row>Remove</button>
+      </div>
+    </div>
+  </template>
+</form>
+
+<script>
+  const optionsList = document.querySelector<HTMLElement>("[data-options-list]");
+  const addonsList = document.querySelector<HTMLElement>("[data-addons-list]");
+  const addonsEmpty = document.querySelector<HTMLElement>("[data-addons-empty]");
+  const optionTpl = document.querySelector<HTMLTemplateElement>("[data-option-template]");
+  const addonTpl = document.querySelector<HTMLTemplateElement>("[data-addon-template]");
+  const addOptionBtn = document.querySelector<HTMLButtonElement>("[data-add-option]");
+  const addAddonBtn = document.querySelector<HTMLButtonElement>("[data-add-addon]");
+
+  function syncAddonsEmpty() {
+    if (!addonsList || !addonsEmpty) return;
+    const count = addonsList.querySelectorAll("[data-addon-row]").length;
+    addonsEmpty.classList.toggle("hidden", count > 0);
+  }
+
+  function wireRowControls(container: HTMLElement, rowSelector: string, minRows: number) {
+    container.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      const row = target.closest(rowSelector);
+      if (!row || !container.contains(row)) return;
+
+      if (target.matches("[data-remove-row]")) {
+        const rows = container.querySelectorAll(rowSelector);
+        if (rows.length <= minRows) return;
+        row.remove();
+        syncAddonsEmpty();
+        return;
+      }
+
+      if (target.matches("[data-move-up]") && row.previousElementSibling) {
+        container.insertBefore(row, row.previousElementSibling);
+        return;
+      }
+
+      if (target.matches("[data-move-down]") && row.nextElementSibling) {
+        container.insertBefore(row.nextElementSibling, row);
+      }
+    });
+  }
+
+  if (optionsList) {
+    wireRowControls(optionsList, "[data-option-row]", 1);
+  }
+  if (addonsList) {
+    wireRowControls(addonsList, "[data-addon-row]", 0);
+  }
+
+  addOptionBtn?.addEventListener("click", () => {
+    if (!optionsList || !optionTpl) return;
+    const clone = optionTpl.content.cloneNode(true) as DocumentFragment;
+    optionsList.appendChild(clone);
+    const inputs = optionsList.querySelectorAll<HTMLInputElement>('input[name="optionName"]');
+    inputs[inputs.length - 1]?.focus();
+  });
+
+  addAddonBtn?.addEventListener("click", () => {
+    if (!addonsList || !addonTpl) return;
+    const clone = addonTpl.content.cloneNode(true) as DocumentFragment;
+    addonsList.appendChild(clone);
+    syncAddonsEmpty();
+    const inputs = addonsList.querySelectorAll<HTMLInputElement>('input[name="addonName"]');
+    inputs[inputs.length - 1]?.focus();
+  });
+
+  const paymentMode = document.getElementById("paymentMode") as HTMLSelectElement | null;
+  const retainerFields = document.querySelector<HTMLElement>("[data-retainer-fields]");
+  const retainerType = document.getElementById("retainerType") as HTMLSelectElement | null;
+  const retainerLabel = document.querySelector<HTMLElement>("[data-retainer-label]");
+  const retainerValue = document.getElementById("retainerValue") as HTMLInputElement | null;
+
+  function syncPaymentFields() {
+    if (!paymentMode || !retainerFields) return;
+    const showRetainer = paymentMode.value === "retainer_then_final";
+    retainerFields.classList.toggle("hidden", !showRetainer);
+    if (retainerValue) {
+      retainerValue.required = showRetainer;
+    }
+  }
+
+  function syncRetainerType() {
+    if (!retainerType || !retainerLabel || !retainerValue) return;
+    if (retainerType.value === "percent") {
+      retainerLabel.textContent = "Retainer percent (%)";
+      retainerValue.step = "1";
+      retainerValue.max = "99";
+    } else {
+      retainerLabel.textContent = "Retainer amount ($)";
+      retainerValue.step = "0.01";
+      retainerValue.removeAttribute("max");
+    }
+  }
+
+  paymentMode?.addEventListener("change", syncPaymentFields);
+  retainerType?.addEventListener("change", syncRetainerType);
+  syncPaymentFields();
+  syncRetainerType();
+</script>

@@ -1,0 +1,76 @@
+---
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { resolveError } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace } = auth;
+const error = resolveError(Astro.url.searchParams.get("error"));
+---
+
+<AppLayout title="New client" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8 max-w-2xl">
+    <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/clients">
+      ← Clients &amp; Leads
+    </a>
+    <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">New client / lead</h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Save an inquiry or client contact so their info and notes are ready whenever you send a
+      proposal.
+    </p>
+  </div>
+
+  {
+    error && (
+      <p class="mb-4 max-w-2xl rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  <form class="panel grid max-w-2xl gap-5" method="POST" action="/api/clients">
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="name">Client name</label>
+        <input id="name" name="name" required autocomplete="name" />
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required autocomplete="email" />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel" autocomplete="tel" />
+      </div>
+      <div class="field">
+        <label for="secondaryName">Partner / secondary name</label>
+        <input id="secondaryName" name="secondaryName" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="secondaryEmail">Partner / secondary email</label>
+      <input id="secondaryEmail" name="secondaryEmail" type="email" />
+    </div>
+
+    <div class="field">
+      <label for="notes">Notes</label>
+      <textarea
+        id="notes"
+        name="notes"
+        rows="4"
+        placeholder="Inquiry details, potential event date, venue, how they found you…"
+      />
+    </div>
+
+    <div class="flex flex-wrap gap-3">
+      <button class="btn btn-primary" type="submit">Save client</button>
+      <a class="btn btn-secondary" href="/app/clients">Cancel</a>
+    </div>
+  </form>
+</AppLayout>

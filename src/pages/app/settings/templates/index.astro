@@ -1,0 +1,437 @@
+---
+import { and, eq } from "drizzle-orm";
+import SettingsNav from "../../../../components/SettingsNav.astro";
+import { messageTemplates } from "../../../../db/schema";
+import AppLayout from "../../../../layouts/AppLayout.astro";
+import { createId } from "../../../../lib/id";
+import { resolveNotice } from "../../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../../lib/request";
+import { isTwilioConfigured } from "../../../../lib/sms";
+import {
+  describeTrigger,
+  listWorkspaceTemplates,
+} from "../../../../lib/templates";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace, db, env } = auth;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const templateId = String(form.get("templateId") ?? "");
+
+  if (!templateId) {
+    return Astro.redirect("/app/settings/templates?notice=template_not_found");
+  }
+
+  const existing = await db.query.messageTemplates.findFirst({
+    where: and(
+      eq(messageTemplates.id, templateId),
+      eq(messageTemplates.workspaceId, workspace.id),
+    ),
+  });
+
+  if (!existing) {
+    return Astro.redirect("/app/settings/templates?notice=template_not_found");
+  }
+
+  if (action === "toggle") {
+    await db
+      .update(messageTemplates)
+      .set({
+        enabled: !existing.enabled,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(messageTemplates.id, existing.id),
+          eq(messageTemplates.workspaceId, workspace.id),
+        ),
+      );
+    return Astro.redirect("/app/settings/templates?notice=template_toggled");
+  }
+
+  if (action === "duplicate") {
+    const copyId = createId();
+    await db.insert(messageTemplates).values({
+      id: copyId,
+      workspaceId: workspace.id,
+      systemKey: null,
+      name: `${existing.name} (Copy)`.slice(0, 120),
+      channel: existing.channel,
+      trigger: existing.trigger,
+      offsetDays: existing.offsetDays,
+      subject: existing.subject,
+      body: existing.body,
+      ctaLabel: existing.ctaLabel,
+      enabled: false,
+      isSystem: false,
+    });
+    return Astro.redirect(
+      `/app/settings/templates/${encodeURIComponent(copyId)}?notice=template_duplicated`,
+    );
+  }
+
+  if (action === "delete") {
+    if (existing.isSystem) {
+      return Astro.redirect(
+        "/app/settings/templates?notice=template_system_delete_blocked",
+      );
+    }
+    await db
+      .delete(messageTemplates)
+      .where(
+        and(
+          eq(messageTemplates.id, existing.id),
+          eq(messageTemplates.workspaceId, workspace.id),
+        ),
+      );
+    return Astro.redirect("/app/settings/templates?notice=template_deleted");
+  }
+
+  return Astro.redirect("/app/settings/templates");
+}
+
+const allTemplates = await listWorkspaceTemplates(db, workspace.id);
+const channelParam = Astro.url.searchParams.get("channel");
+const activeChannel =
+  channelParam === "email" || channelParam === "sms" ? channelParam : "all";
+
+const filtered =
+  activeChannel === "all"
+    ? allTemplates
+    : allTemplates.filter((t) => t.channel === activeChannel);
+
+const systemTemplates = filtered.filter((t) => t.isSystem);
+const customTemplates = filtered.filter((t) => !t.isSystem);
+
+const emailCount = allTemplates.filter((t) => t.channel === "email").length;
+const smsCount = allTemplates.filter((t) => t.channel === "sms").length;
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const emailReady = Boolean(env.RESEND_API_KEY);
+const smsReady = isTwilioConfigured(env);
+---
+
+<AppLayout
+  title="Email & SMS Templates"
+  workspaceName={workspace.businessName ?? workspace.name}
+>
+  <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        Customize built-in reminder emails and texts, or create new automated follow-ups for your
+        booked jobs.
+      </p>
+    </div>
+    <a class="btn btn-primary" href="/app/settings/templates/new">+ New template</a>
+  </div>
+
+  <SettingsNav />
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+
+  <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter by channel">
+      <a
+        href="/app/settings/templates"
+        class:list={[
+          "rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors",
+          activeChannel === "all"
+            ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+            : "border border-[var(--color-line)] bg-white/80 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+        ]}
+      >
+        All ({allTemplates.length})
+      </a>
+      <a
+        href="/app/settings/templates?channel=email"
+        class:list={[
+          "rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors",
+          activeChannel === "email"
+            ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+            : "border border-[var(--color-line)] bg-white/80 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+        ]}
+      >
+        Email ({emailCount})
+      </a>
+      <a
+        href="/app/settings/templates?channel=sms"
+        class:list={[
+          "rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors",
+          activeChannel === "sms"
+            ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+            : "border border-[var(--color-line)] bg-white/80 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+        ]}
+      >
+        Text / SMS ({smsCount})
+      </a>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span
+        class:list={[
+          "status-pill",
+          emailReady ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900",
+        ]}
+      >
+        Email: {emailReady ? "Resend ready" : "Resend not set"}
+      </span>
+      <span
+        class:list={[
+          "status-pill",
+          smsReady ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900",
+        ]}
+      >
+        SMS: {smsReady ? "Twilio ready" : "Twilio not set"}
+      </span>
+    </div>
+  </div>
+
+  <div class="space-y-8">
+    <section>
+      <div class="mb-3">
+        <h2 class="text-lg font-semibold">Built-in automations</h2>
+        <p class="text-sm text-[var(--color-ink-muted)]">
+          Sent automatically on each package's questionnaire and final payment reminder schedule,
+          or when you share a job's final gallery. Edit the copy, toggle any channel on or off, or
+          reset to default anytime.
+        </p>
+      </div>
+
+      <div class="grid gap-4 md:grid-cols-2">
+        {
+          systemTemplates.map((tpl) => (
+            <article class="panel flex flex-col justify-between gap-4">
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span
+                      class:list={[
+                        "status-pill",
+                        tpl.channel === "email"
+                          ? "bg-sky-100 text-sky-900"
+                          : "bg-purple-100 text-purple-900",
+                      ]}
+                    >
+                      {tpl.channel === "email" ? "Email" : "SMS"}
+                    </span>
+                    <span
+                      class:list={[
+                        "status-pill",
+                        tpl.enabled
+                          ? "bg-teal-100 text-teal-900"
+                          : "bg-stone-200 text-stone-700",
+                      ]}
+                    >
+                      {tpl.enabled ? "Active" : "Paused"}
+                    </span>
+                  </div>
+                  <span class="text-xs font-medium text-[var(--color-ink-muted)]">
+                    {describeTrigger(tpl.trigger, tpl.offsetDays)}
+                  </span>
+                </div>
+
+                <h3 class="mt-2.5 text-base font-semibold">
+                  <a
+                    href={`/app/settings/templates/${encodeURIComponent(tpl.id)}`}
+                    class="hover:text-[var(--color-accent)]"
+                  >
+                    {tpl.name}
+                  </a>
+                </h3>
+
+                {tpl.channel === "email" && tpl.subject && (
+                  <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+                    <span class="font-semibold text-[var(--color-ink)]">Subject:</span>{" "}
+                    {tpl.subject}
+                  </p>
+                )}
+
+                <p class="mt-2 line-clamp-3 whitespace-pre-line rounded-lg border border-[var(--color-line)] bg-white/80 p-2.5 text-sm text-[var(--color-ink-muted)]">
+                  {tpl.body}
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 border-t border-[var(--color-line)] pt-3">
+                <a
+                  class="btn btn-secondary !px-3 !py-1.5 !text-sm"
+                  href={`/app/settings/templates/${encodeURIComponent(tpl.id)}`}
+                >
+                  Edit
+                </a>
+                <form method="POST">
+                  <input type="hidden" name="action" value="toggle" />
+                  <input type="hidden" name="templateId" value={tpl.id} />
+                  <button class="btn btn-secondary !px-3 !py-1.5 !text-sm" type="submit">
+                    {tpl.enabled ? "Pause" : "Enable"}
+                  </button>
+                </form>
+                <form method="POST">
+                  <input type="hidden" name="action" value="duplicate" />
+                  <input type="hidden" name="templateId" value={tpl.id} />
+                  <button class="btn btn-secondary !px-3 !py-1.5 !text-sm" type="submit">
+                    Duplicate
+                  </button>
+                </form>
+              </div>
+            </article>
+          ))
+        }
+      </div>
+    </section>
+
+    <section>
+      <div class="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-semibold">Custom templates</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            Extra emails or texts scheduled before or after an event date, or saved as drafts.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <a
+            class="btn btn-secondary !px-3 !py-1.5 !text-sm"
+            href="/app/settings/templates/new?preset=day_before_sms"
+          >
+            + Day-before SMS
+          </a>
+          <a
+            class="btn btn-secondary !px-3 !py-1.5 !text-sm"
+            href="/app/settings/templates/new?preset=thank_you_email"
+          >
+            + Post-session thank you
+          </a>
+        </div>
+      </div>
+
+      {
+        customTemplates.length === 0 ? (
+          <div class="panel text-center">
+            <p class="font-semibold">No custom templates yet</p>
+            <p class="mx-auto mt-1 max-w-md text-sm text-[var(--color-ink-muted)]">
+              Create your own automated emails or texts — like a session prep checklist 7 days
+              before, a confirmation text the day before, or a thank-you email after the shoot.
+            </p>
+            <div class="mt-4 flex flex-wrap justify-center gap-2">
+              <a class="btn btn-primary" href="/app/settings/templates/new">
+                Create custom template
+              </a>
+            </div>
+          </div>
+        ) : (
+          <div class="grid gap-4 md:grid-cols-2">
+            {customTemplates.map((tpl) => (
+              <article class="panel flex flex-col justify-between gap-4">
+                <div>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span
+                        class:list={[
+                          "status-pill",
+                          tpl.channel === "email"
+                            ? "bg-sky-100 text-sky-900"
+                            : "bg-purple-100 text-purple-900",
+                        ]}
+                      >
+                        {tpl.channel === "email" ? "Email" : "SMS"}
+                      </span>
+                      <span
+                        class:list={[
+                          "status-pill",
+                          tpl.enabled
+                            ? "bg-teal-100 text-teal-900"
+                            : "bg-stone-200 text-stone-700",
+                        ]}
+                      >
+                        {tpl.enabled ? "Active" : "Paused"}
+                      </span>
+                    </div>
+                    <span class="text-xs font-medium text-[var(--color-ink-muted)]">
+                      {describeTrigger(tpl.trigger, tpl.offsetDays)}
+                    </span>
+                  </div>
+
+                  <h3 class="mt-2.5 text-base font-semibold">
+                    <a
+                      href={`/app/settings/templates/${encodeURIComponent(tpl.id)}`}
+                      class="hover:text-[var(--color-accent)]"
+                    >
+                      {tpl.name}
+                    </a>
+                  </h3>
+
+                  {tpl.channel === "email" && tpl.subject && (
+                    <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+                      <span class="font-semibold text-[var(--color-ink)]">Subject:</span>{" "}
+                      {tpl.subject}
+                    </p>
+                  )}
+
+                  <p class="mt-2 line-clamp-3 whitespace-pre-line rounded-lg border border-[var(--color-line)] bg-white/80 p-2.5 text-sm text-[var(--color-ink-muted)]">
+                    {tpl.body}
+                  </p>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-line)] pt-3">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <a
+                      class="btn btn-secondary !px-3 !py-1.5 !text-sm"
+                      href={`/app/settings/templates/${encodeURIComponent(tpl.id)}`}
+                    >
+                      Edit
+                    </a>
+                    <form method="POST">
+                      <input type="hidden" name="action" value="toggle" />
+                      <input type="hidden" name="templateId" value={tpl.id} />
+                      <button class="btn btn-secondary !px-3 !py-1.5 !text-sm" type="submit">
+                        {tpl.enabled ? "Pause" : "Enable"}
+                      </button>
+                    </form>
+                    <form method="POST">
+                      <input type="hidden" name="action" value="duplicate" />
+                      <input type="hidden" name="templateId" value={tpl.id} />
+                      <button class="btn btn-secondary !px-3 !py-1.5 !text-sm" type="submit">
+                        Duplicate
+                      </button>
+                    </form>
+                  </div>
+                  <form
+                    method="POST"
+                    data-confirm={`Delete "${tpl.name}"? This cannot be undone.`}
+                  >
+                    <input type="hidden" name="action" value="delete" />
+                    <input type="hidden" name="templateId" value={tpl.id} />
+                    <button
+                      class="rounded-lg px-2.5 py-1.5 text-sm font-semibold text-[var(--color-danger)] hover:bg-red-50"
+                      type="submit"
+                    >
+                      Delete
+                    </button>
+                  </form>
+                </div>
+              </article>
+            ))}
+          </div>
+        )
+      }
+    </section>
+  </div>
+</AppLayout>
+
+<script>
+  document.querySelectorAll<HTMLFormElement>("form[data-confirm]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      const msg = form.dataset.confirm || "Are you sure?";
+      if (!window.confirm(msg)) {
+        event.preventDefault();
+      }
+    });
+  });
+</script>

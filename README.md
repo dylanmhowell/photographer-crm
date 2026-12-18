@@ -92,7 +92,7 @@ in `.env.local` (for local development) or in your Cloudflare Workers environmen
 
 ### Built-in security protections & deployment recommendations
 
-- **Security headers & CSRF** — `src/middleware.ts` enforces same-origin checks on state-changing requests and sets `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (prevents leaking `/c/<token>` client portal tokens to external image hosts, Google Fonts, PayPal, or SignWell), HSTS on HTTPS, and `Cache-Control: no-store` + `X-Robots-Tag: noindex, nofollow` on `/app/*`, `/c/*`, and `/api/*`.
+- **Security headers & CSRF** — `src/middleware.ts` enforces same-origin checks (`Origin`, `Sec-Fetch-Site`, and `Referer`) on state-changing requests and sets `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` (prevents leaking `/c/<token>` client portal tokens to external image hosts, Google Fonts, PayPal, or SignWell while preserving same-origin form `Origin` headers), HSTS on HTTPS, and `Cache-Control: no-store` + `X-Robots-Tag: noindex, nofollow` on `/app/*`, `/c/*`, and `/api/*`.
 - **PayPal verification** — Capture strictly verifies the payment belongs to the job token, matches the server-stored `providerOrderId`, and confirms `COMPLETED` status, `USD` currency, and exact amount before marking paid.
 - **SignWell webhooks** — `/api/webhooks/signwell` **fails closed** (`503`) unless `SIGNWELL_WEBHOOK_ID` is set, verifies HMAC + 5-minute timestamp freshness, matches strictly on `signwellDocumentId`, and re-fetches the authoritative document state from SignWell's API before updating signature status.
 - **Resend webhooks** — `/api/webhooks/resend` **fails closed** (`503`) unless `RESEND_WEBHOOK_SECRET` is set, verifies Svix HMAC-SHA256 signatures + 5-minute timestamp freshness, matches strictly on stored `providerMessageId`, and deduplicates retries by `svix-id`.
@@ -116,10 +116,19 @@ The client portal shows **Sign with SignWell**; after the client signs, the job 
 
 ## Email & SMS
 
-- **Resend** — set `RESEND_API_KEY` for proposal emails (**Email proposal** on any job page) plus questionnaire and final-payment reminder emails (daily cron).
+- **Resend** — set `RESEND_API_KEY` for proposal emails (**Email proposal** on any job page) plus questionnaire, final-payment, and gallery-delivery emails.
   - **Open & click tracking (optional):** In Resend → **Domains** → enable **Open Tracking** and **Click Tracking** on your verified domain, then add a webhook under **Webhooks** pointing at `https://YOUR_APP_URL/api/webhooks/resend` (subscribe to `email.delivered`, `email.opened`, `email.clicked`, `email.bounced`) and copy its signing secret (`whsec_...`) into `RESEND_WEBHOOK_SECRET`.
 - **Proposal tracking** — client visits and interactions on `/c/<token>` (page views, scrolling to the contract, clicking SignWell / PayPal / typed-name fallback, signing, paying, and submitting questionnaires) are tracked automatically and shown under **Proposal activity** on each job page. Studio owner previews and link-preview bots are excluded.
-- **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, the same cron also texts clients who have a phone on the job. Without Twilio, SMS is skipped (no error).
+- **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, automations and gallery delivery also text clients who have a phone on the job. Without Twilio, SMS is skipped (no error).
+
+## Final image galleries (Pic-Time & other providers)
+
+Each job has a **Final image gallery** section that works with any HTTPS gallery provider (**Pic-Time**, **Pixieset**, **ShootProof**, **CloudSpot**, **SmugMug**, **Pass Gallery**, **Google Drive**, **Dropbox**, or custom studio domains):
+
+- Paste any gallery URL (auto-detects provider and optionally fetches the `og:image` cover photo), plus optional access password, download PIN, expiration date, and personal note.
+- Optionally **require full payment** before unlocking the link and credentials on the client portal.
+- Track when the client clicks through from the portal, and customize the delivery email/SMS copy under **Settings → Message templates**.
+- **Pic-Time / Zapier automation (optional):** Pic-Time does not offer a public REST API, so you can connect Pic-Time's Zapier integration (or Make / custom scripts for any provider) to `POST /api/webhooks/gallery` using `Authorization: Bearer <GALLERY_WEBHOOK_SECRET>`. See **Settings → Gallery delivery** for the payload example.
 
 ## Contributing
 

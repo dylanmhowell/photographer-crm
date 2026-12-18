@@ -1,0 +1,114 @@
+---
+import { and, eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import ProposalTemplateForm from "../../../components/ProposalTemplateForm.astro";
+import { proposalTemplates } from "../../../db/schema";
+import { resolveError, resolveNotice } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+const templateId = Astro.params.id!;
+
+const template = await db.query.proposalTemplates.findFirst({
+  where: and(
+    eq(proposalTemplates.id, templateId),
+    eq(proposalTemplates.workspaceId, workspace.id),
+  ),
+});
+
+if (!template) {
+  return Astro.redirect("/app/proposals?error=proposal_template_not_found");
+}
+
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const error = resolveError(Astro.url.searchParams.get("error"));
+---
+
+<AppLayout title={template.name} workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/proposals">
+        ← Proposal templates
+      </a>
+      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">
+        {template.name}
+      </h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        Edits apply to future proposals — already sent proposals keep their own snapshot.
+      </p>
+    </div>
+
+    <div class="flex flex-wrap gap-2">
+      {
+        template.active && (
+          <a
+            class="btn btn-primary"
+            href={`/app/jobs/new?templateId=${encodeURIComponent(template.id)}`}
+          >
+            Send to client
+          </a>
+        )
+      }
+      <form method="POST" action={`/api/proposals/${encodeURIComponent(template.id)}`}>
+        <input type="hidden" name="intent" value="duplicate" />
+        <button class="btn btn-secondary" type="submit">Duplicate</button>
+      </form>
+    </div>
+  </div>
+
+  {
+    notice && (
+      <p class="mb-4 max-w-3xl rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">
+        {notice}
+      </p>
+    )
+  }
+  {
+    error && (
+      <p class="mb-4 max-w-3xl rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  <ProposalTemplateForm
+    action={`/api/proposals/${encodeURIComponent(template.id)}`}
+    submitLabel="Save template"
+    cancelHref="/app/proposals"
+    initial={{
+      name: template.name,
+      intro: template.intro,
+      packageSectionTitle: template.packageSectionTitle,
+      addonsSectionTitle: template.addonsSectionTitle,
+      options: template.options,
+      addons: template.addons,
+      paymentSchedule: template.paymentSchedule,
+      automations: template.automations,
+      contractBody: template.contractBody,
+      active: template.active,
+    }}
+  />
+
+  <section class="panel mt-8 max-w-3xl">
+    <h2 class="text-sm font-semibold text-[var(--color-ink-muted)]">Delete template</h2>
+    <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+      Deleting a template will not affect any proposals or booked jobs already sent to clients.
+    </p>
+    <form
+      class="mt-3"
+      method="POST"
+      action={`/api/proposals/${encodeURIComponent(template.id)}`}
+    >
+      <input type="hidden" name="intent" value="delete" />
+      <button
+        class="btn btn-secondary text-rose-800 hover:border-rose-300"
+        type="submit"
+      >
+        Delete proposal template
+      </button>
+    </form>
+  </section>
+</AppLayout>

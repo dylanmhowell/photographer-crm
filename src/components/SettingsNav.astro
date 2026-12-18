@@ -1,0 +1,35 @@
+---
+const path = Astro.url.pathname;
+const isTemplates = path.startsWith("/app/settings/templates");
+
+const tabs = [
+  { href: "/app/settings", label: "General & Brand", active: !isTemplates },
+  {
+    href: "/app/settings/templates",
+    label: "Email & SMS Templates",
+    active: isTemplates,
+  },
+];
+---
+
+<nav
+  aria-label="Settings sections"
+  class="mb-6 flex flex-wrap gap-2 border-b border-[var(--color-line)] pb-3"
+>
+  {
+    tabs.map((tab) => (
+      <a
+        href={tab.href}
+        aria-current={tab.active ? "page" : undefined}
+        class:list={[
+          "rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors",
+          tab.active
+            ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+            : "text-[var(--color-ink-muted)] hover:bg-black/5 hover:text-[var(--color-ink)]",
+        ]}
+      >
+        {tab.label}
+      </a>
+    ))
+  }
+</nav>

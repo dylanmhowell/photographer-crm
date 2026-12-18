@@ -16,9 +16,18 @@ const CSP_HEADER = [
 ].join("; ");
 
 function isSameOrigin(request: Request, url: URL): boolean {
+  const secFetchSite = request.headers.get("sec-fetch-site");
+  if (secFetchSite && secFetchSite !== "same-origin") {
+    return false;
+  }
+
   const originHeader = request.headers.get("origin");
-  if (originHeader) {
+  if (originHeader && originHeader !== "null") {
     return originHeader === url.origin;
+  }
+
+  if (secFetchSite === "same-origin") {
+    return true;
   }
 
   const refererHeader = request.headers.get("referer");
@@ -52,8 +61,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
-  // Critical for /c/[token]: never leak client portal tokens via Referer.
-  headers.set("Referrer-Policy", "no-referrer");
+  // Critical for /c/[token]: never leak client portal tokens via cross-origin Referer,
+  // while keeping same-origin form POSTs sending a real Origin header instead of `Origin: null`.
+  if (!headers.has("Referrer-Policy")) {
+    headers.set("Referrer-Policy", "same-origin");
+  }
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   headers.set("Content-Security-Policy", CSP_HEADER);
 

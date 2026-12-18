@@ -1,0 +1,137 @@
+---
+import SettingsNav from "../../../../components/SettingsNav.astro";
+import TemplateEditorForm from "../../../../components/TemplateEditorForm.astro";
+import {
+  messageTemplates,
+  type MessageChannel,
+  type MessageTrigger,
+} from "../../../../db/schema";
+import AppLayout from "../../../../layouts/AppLayout.astro";
+import { googleFontsHref, resolveBrand } from "../../../../lib/brand";
+import { createId } from "../../../../lib/id";
+import { resolveNotice } from "../../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../../lib/request";
+import { parseTemplateFormData } from "../../../../lib/templates";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace, db } = auth;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const parsed = parseTemplateFormData(form);
+  if (!parsed.ok) {
+    return Astro.redirect(`/app/settings/templates/new?notice=${parsed.errorCode}`);
+  }
+
+  const id = createId();
+  await db.insert(messageTemplates).values({
+    id,
+    workspaceId: workspace.id,
+    systemKey: null,
+    name: parsed.data.name,
+    channel: parsed.data.channel,
+    trigger: parsed.data.trigger,
+    offsetDays: parsed.data.offsetDays,
+    subject: parsed.data.subject,
+    body: parsed.data.body,
+    ctaLabel: parsed.data.ctaLabel,
+    enabled: parsed.data.enabled,
+    isSystem: false,
+  });
+
+  return Astro.redirect(
+    `/app/settings/templates/${encodeURIComponent(id)}?notice=template_created`,
+  );
+}
+
+const preset = Astro.url.searchParams.get("preset");
+const channelQuery = Astro.url.searchParams.get("channel");
+
+let initial: {
+  name: string;
+  channel: MessageChannel;
+  trigger: MessageTrigger;
+  offsetDays: number | null;
+  subject: string;
+  body: string;
+  ctaLabel: string;
+  enabled: boolean;
+} = {
+  name: "",
+  channel: channelQuery === "sms" ? "sms" : "email",
+  trigger: "before_event",
+  offsetDays: 1,
+  subject: "",
+  body:
+    channelQuery === "sms"
+      ? "{{businessName}}: Looking forward to {{jobTitle}} on {{eventDate}}! Details: {{portalUrl}}"
+      : "Hi {{clientFirstName}},\n\nWe're excited for {{jobTitle}} on {{eventDate}}!",
+  ctaLabel: channelQuery === "sms" ? "" : "Open your client portal",
+  enabled: true,
+};
+
+if (preset === "day_before_sms") {
+  initial = {
+    name: "Day-before confirmation (SMS)",
+    channel: "sms",
+    trigger: "before_event",
+    offsetDays: 1,
+    subject: "",
+    body: "{{businessName}}: Friendly reminder that we're all set for {{jobTitle}} tomorrow! Reply if you need anything. Portal: {{portalUrl}}",
+    ctaLabel: "",
+    enabled: true,
+  };
+} else if (preset === "thank_you_email") {
+  initial = {
+    name: "Post-session thank you (Email)",
+    channel: "email",
+    trigger: "after_event",
+    offsetDays: 2,
+    subject: "Thank you, {{clientFirstName}}! What happens next",
+    body: "Hi {{clientFirstName}},\n\nThank you so much for trusting {{businessName}} with {{jobTitle}}! It was wonderful working with you.\n\nWe're backing up and curating your images now and will share your sneak peeks soon.",
+    ctaLabel: "View your client portal",
+    enabled: true,
+  };
+}
+
+const brand = resolveBrand(workspace);
+const studioName = workspace.businessName ?? workspace.name;
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+---
+
+<AppLayout title="New Template" workspaceName={studioName}>
+  <link slot="head" href={googleFontsHref(brand)} rel="stylesheet" />
+
+  <div class="mb-6">
+    <a
+      class="text-sm font-semibold text-[var(--color-accent)]"
+      href="/app/settings/templates"
+    >
+      ← Back to templates
+    </a>
+    <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">
+      New message template
+    </h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Create an automated email or text message using live merge fields from each job.
+    </p>
+  </div>
+
+  <SettingsNav />
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{notice}</p>
+    )
+  }
+
+  <TemplateEditorForm
+    mode="create"
+    studioName={studioName}
+    brand={brand}
+    initial={initial}
+    submitLabel="Create template"
+  />
+</AppLayout>

@@ -1,14 +1,23 @@
 import type { APIRoute } from "astro";
 import { z } from "zod";
-import { createJobFromPackage } from "../../../lib/jobs";
+import {
+  createJobFromPackage,
+  createJobFromProposalTemplate,
+} from "../../../lib/jobs";
 import { dollarsToCents } from "../../../lib/money";
 import { requirePhotographer } from "../../../lib/request";
 
 const createJobSchema = z.object({
-  packageId: z.string().trim().min(1).max(64),
+  source: z.enum(["package", "template"]).default("package"),
+  packageId: z.string().trim().max(64).optional(),
+  proposalTemplateId: z.string().trim().max(64).optional(),
+  existingClientId: z.string().trim().max(64).optional(),
   clientName: z.string().trim().min(1).max(120),
   clientEmail: z.string().trim().max(254).pipe(z.email()),
   secondaryName: z.string().trim().max(120).optional(),
+  secondaryEmail: z
+    .union([z.literal(""), z.string().trim().max(254).pipe(z.email())])
+    .optional(),
   phone: z.string().trim().max(40).optional(),
   notes: z.string().trim().max(5_000).optional(),
   eventDateRaw: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -23,10 +32,15 @@ export const POST: APIRoute = async (context) => {
 
   const form = await context.request.formData();
   const parsed = createJobSchema.safeParse({
-    packageId: String(form.get("packageId") ?? ""),
+    source: String(form.get("source") ?? "package").trim() || "package",
+    packageId: String(form.get("packageId") ?? "").trim() || undefined,
+    proposalTemplateId:
+      String(form.get("proposalTemplateId") ?? "").trim() || undefined,
+    existingClientId: String(form.get("existingClientId") ?? "").trim() || undefined,
     clientName: String(form.get("clientName") ?? ""),
     clientEmail: String(form.get("clientEmail") ?? ""),
     secondaryName: String(form.get("secondaryName") ?? "").trim() || undefined,
+    secondaryEmail: String(form.get("secondaryEmail") ?? "").trim() || undefined,
     phone: String(form.get("phone") ?? "").trim() || undefined,
     notes: String(form.get("notes") ?? "").trim() || undefined,
     eventDateRaw: String(form.get("eventDate") ?? "").trim(),
@@ -42,10 +56,14 @@ export const POST: APIRoute = async (context) => {
   }
 
   const {
+    source,
     packageId,
+    proposalTemplateId,
+    existingClientId,
     clientName,
     clientEmail,
     secondaryName,
+    secondaryEmail,
     phone,
     notes,
     eventDateRaw,
@@ -57,22 +75,47 @@ export const POST: APIRoute = async (context) => {
     return context.redirect("/app/jobs/new?error=invalid_date");
   }
 
-  let packageTotalCents: number | undefined;
-  if (override !== undefined) {
-    const dollars = Number(override);
-    if (!Number.isFinite(dollars) || dollars < 0 || dollars > 1_000_000) {
-      return context.redirect("/app/jobs/new?error=invalid_amount");
-    }
-    packageTotalCents = dollarsToCents(dollars);
-  }
-
   try {
+    if (source === "template") {
+      if (!proposalTemplateId) {
+        return context.redirect("/app/jobs/new?error=missing_fields");
+      }
+      const { jobId } = await createJobFromProposalTemplate(db, {
+        workspaceId: workspace.id,
+        proposalTemplateId,
+        existingClientId,
+        clientName,
+        clientEmail,
+        secondaryName,
+        secondaryEmail: secondaryEmail || undefined,
+        phone,
+        notes,
+        eventDate,
+      });
+      return context.redirect(`/app/jobs/${encodeURIComponent(jobId)}`);
+    }
+
+    if (!packageId) {
+      return context.redirect("/app/jobs/new?error=missing_fields");
+    }
+
+    let packageTotalCents: number | undefined;
+    if (override !== undefined) {
+      const dollars = Number(override);
+      if (!Number.isFinite(dollars) || dollars < 0 || dollars > 1_000_000) {
+        return context.redirect("/app/jobs/new?error=invalid_amount");
+      }
+      packageTotalCents = dollarsToCents(dollars);
+    }
+
     const { jobId } = await createJobFromPackage(db, {
       workspaceId: workspace.id,
       packageId,
+      existingClientId,
       clientName,
       clientEmail,
       secondaryName,
+      secondaryEmail: secondaryEmail || undefined,
       phone,
       notes,
       eventDate,
