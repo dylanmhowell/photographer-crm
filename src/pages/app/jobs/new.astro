@@ -1,20 +1,28 @@
 ---
 import { asc, and, eq } from "drizzle-orm";
 import AppLayout from "../../../layouts/AppLayout.astro";
-import { clients, packages } from "../../../db/schema";
+import { clients, packages, proposalTemplates } from "../../../db/schema";
 import { formatCents } from "../../../lib/money";
 import { resolveError } from "../../../lib/notices";
 import { describeSchedule } from "../../../lib/payments-schedule";
+import { proposalPriceRange } from "../../../lib/proposals";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { db, workspace } = auth;
-const [pkgs, existingClients] = await Promise.all([
+const [pkgs, templates, existingClients] = await Promise.all([
   db.query.packages.findMany({
     where: and(eq(packages.workspaceId, workspace.id), eq(packages.active, true)),
     orderBy: [asc(packages.sortOrder)],
+  }),
+  db.query.proposalTemplates.findMany({
+    where: and(
+      eq(proposalTemplates.workspaceId, workspace.id),
+      eq(proposalTemplates.active, true),
+    ),
+    orderBy: [asc(proposalTemplates.sortOrder), asc(proposalTemplates.createdAt)],
   }),
   db.query.clients.findMany({
     where: eq(clients.workspaceId, workspace.id),
@@ -26,14 +34,24 @@ const requestedClientId = Astro.url.searchParams.get("clientId")?.trim() || "";
 const selectedClient =
   existingClients.find((c) => c.id === requestedClientId) ?? null;
 
+const requestedTemplateId =
+  Astro.url.searchParams.get("templateId")?.trim() || "";
+const selectedTemplate =
+  templates.find((t) => t.id === requestedTemplateId) ?? null;
+
+const defaultSource: "template" | "package" = selectedTemplate
+  ? "template"
+  : "package";
+
 const error = resolveError(Astro.url.searchParams.get("error"));
 ---
 
 <AppLayout title="New job" workspaceName={workspace.businessName ?? workspace.name}>
   <div class="mb-8 max-w-2xl">
-    <h1 class="font-display text-3xl font-semibold tracking-tight">New job</h1>
+    <h1 class="font-display text-3xl font-semibold tracking-tight">New job / proposal</h1>
     <p class="mt-1 text-[var(--color-ink-muted)]">
-      Choose a package to lock in the right payment schedule — pay in full, or retainer + final.
+      Send an interactive proposal template where your client chooses their package and add-ons,
+      or lock in a single fixed package immediately.
     </p>
   </div>
 
@@ -46,9 +64,101 @@ const error = resolveError(Astro.url.searchParams.get("error"));
   }
 
   <form class="panel grid max-w-2xl gap-5" method="POST" action="/api/jobs">
-    <div class="field">
+    <fieldset class="grid gap-3">
+      <legend class="text-sm font-semibold text-[var(--color-ink-muted)]">
+        Proposal type
+      </legend>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label
+          class="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--color-line)] bg-white p-3.5 has-[:checked]:border-[var(--color-accent)] has-[:checked]:ring-1 has-[:checked]:ring-[var(--color-accent)]"
+        >
+          <input
+            type="radio"
+            name="source"
+            value="template"
+            checked={defaultSource === "template"}
+            disabled={templates.length === 0}
+            class="mt-1 h-4 w-4 accent-[var(--color-accent)]"
+          />
+          <span class="text-sm">
+            <span class="block font-semibold">Proposal template</span>
+            <span class="mt-0.5 block text-xs text-[var(--color-ink-muted)]">
+              Client picks their required package &amp; optional add-ons before signing.
+            </span>
+          </span>
+        </label>
+
+        <label
+          class="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--color-line)] bg-white p-3.5 has-[:checked]:border-[var(--color-accent)] has-[:checked]:ring-1 has-[:checked]:ring-[var(--color-accent)]"
+        >
+          <input
+            type="radio"
+            name="source"
+            value="package"
+            checked={defaultSource === "package"}
+            class="mt-1 h-4 w-4 accent-[var(--color-accent)]"
+          />
+          <span class="text-sm">
+            <span class="block font-semibold">Fixed package</span>
+            <span class="mt-0.5 block text-xs text-[var(--color-ink-muted)]">
+              Lock in one package, price, and payment schedule right away.
+            </span>
+          </span>
+        </label>
+      </div>
+      {
+        templates.length === 0 && (
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            No active proposal templates yet.{" "}
+            <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/app/proposals">
+              Create a proposal template
+            </a>{" "}
+            to let clients pick their package and add-ons.
+          </p>
+        )
+      }
+    </fieldset>
+
+    <div
+      class:list={["field", defaultSource !== "template" && "hidden"]}
+      data-template-section
+    >
+      <label for="proposalTemplateId">Proposal template</label>
+      <select
+        id="proposalTemplateId"
+        name="proposalTemplateId"
+        required={defaultSource === "template"}
+      >
+        {
+          templates.map((tpl) => (
+            <option
+              value={tpl.id}
+              selected={selectedTemplate?.id === tpl.id}
+            >
+              {tpl.name} — {proposalPriceRange(tpl.options)} · {tpl.options.length} package
+              {tpl.options.length === 1 ? "" : "s"}
+              {tpl.addons.length > 0
+                ? `, ${tpl.addons.length} add-on${tpl.addons.length === 1 ? "" : "s"}`
+                : ""}
+            </option>
+          ))
+        }
+      </select>
+      <p class="text-xs text-[var(--color-ink-muted)]">
+        A snapshot of this template's packages, add-ons, and payment rules is copied onto the proposal.
+      </p>
+    </div>
+
+    <div
+      class:list={["field", defaultSource !== "package" && "hidden"]}
+      data-package-section
+    >
       <label for="packageId">Package</label>
-      <select id="packageId" name="packageId" required>
+      <select
+        id="packageId"
+        name="packageId"
+        required={defaultSource === "package"}
+      >
         {
           pkgs.map((pkg) => (
             <option value={pkg.id}>
@@ -140,7 +250,10 @@ const error = resolveError(Astro.url.searchParams.get("error"));
         <label for="eventDate">Event / session date</label>
         <input id="eventDate" name="eventDate" type="date" required />
       </div>
-      <div class="field">
+      <div
+        class:list={["field", defaultSource !== "package" && "hidden"]}
+        data-package-override
+      >
         <label for="packageTotalDollars">Package total (optional override)</label>
         <input
           id="packageTotalDollars"
@@ -171,6 +284,28 @@ const error = resolveError(Astro.url.searchParams.get("error"));
 </AppLayout>
 
 <script>
+  const sourceInputs = document.querySelectorAll<HTMLInputElement>('input[name="source"]');
+  const templateSection = document.querySelector<HTMLElement>("[data-template-section]");
+  const packageSection = document.querySelector<HTMLElement>("[data-package-section]");
+  const packageOverride = document.querySelector<HTMLElement>("[data-package-override]");
+  const templateSelect = document.getElementById(
+    "proposalTemplateId",
+  ) as HTMLSelectElement | null;
+  const packageSelect = document.getElementById("packageId") as HTMLSelectElement | null;
+
+  function syncSourceUI() {
+    const selected = Array.from(sourceInputs).find((el) => el.checked)?.value ?? "package";
+    const isTemplate = selected === "template";
+    templateSection?.classList.toggle("hidden", !isTemplate);
+    packageSection?.classList.toggle("hidden", isTemplate);
+    packageOverride?.classList.toggle("hidden", isTemplate);
+    if (templateSelect) templateSelect.required = isTemplate;
+    if (packageSelect) packageSelect.required = !isTemplate;
+  }
+
+  sourceInputs.forEach((input) => input.addEventListener("change", syncSourceUI));
+  syncSourceUI();
+
   const clientSelect = document.getElementById(
     "existingClientId",
   ) as HTMLSelectElement | null;

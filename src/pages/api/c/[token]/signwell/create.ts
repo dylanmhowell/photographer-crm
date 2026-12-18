@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { jobs } from "../../../../../db/schema";
 import { getJobByClientToken } from "../../../../../lib/jobs";
+import { isAwaitingProposalSelection } from "../../../../../lib/proposals";
 import { getAppContext } from "../../../../../lib/request";
 import {
   checkRateLimit,
@@ -35,6 +36,10 @@ export const POST: APIRoute = async (context) => {
 
   if (job.status === "cancelled" || job.status === "completed") {
     return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
+  }
+
+  if (isAwaitingProposalSelection(job)) {
+    return context.redirect(`/c/${safeToken}?notice=proposal_package_required`);
   }
 
   if (job.clientSignedAt) {

@@ -1,0 +1,80 @@
+---
+import AppLayout from "../../../layouts/AppLayout.astro";
+import ProposalTemplateForm from "../../../components/ProposalTemplateForm.astro";
+import { createId } from "../../../lib/id";
+import { resolveError } from "../../../lib/notices";
+import {
+  DEFAULT_WEDDING_AUTOMATIONS,
+  DEFAULT_WEDDING_SCHEDULE,
+} from "../../../lib/payments-schedule";
+import { buildWeddingProposalPreset } from "../../../lib/proposals";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace } = auth;
+const error = resolveError(Astro.url.searchParams.get("error"));
+const useWeddingPreset = Astro.url.searchParams.get("preset") === "wedding";
+
+const initial = useWeddingPreset
+  ? buildWeddingProposalPreset()
+  : {
+      name: "",
+      intro: null,
+      packageSectionTitle: "Choose your package",
+      addonsSectionTitle: "Optional add-ons",
+      options: [
+        {
+          id: createId(),
+          name: "",
+          description: "",
+          priceCents: 0,
+          badge: "",
+        },
+      ],
+      addons: [],
+      paymentSchedule: DEFAULT_WEDDING_SCHEDULE,
+      automations: DEFAULT_WEDDING_AUTOMATIONS,
+      contractBody: null,
+      active: true,
+    };
+---
+
+<AppLayout title="New proposal template" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/proposals">
+        ← Proposal templates
+      </a>
+      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">
+        New proposal template
+      </h1>
+      <p class="mt-1 max-w-2xl text-[var(--color-ink-muted)]">
+        Define the required package options and optional add-ons clients can pick when booking.
+      </p>
+    </div>
+    {
+      !useWeddingPreset && (
+        <a class="btn btn-secondary" href="/app/proposals/new?preset=wedding">
+          Prefill Wedding example
+        </a>
+      )
+    }
+  </div>
+
+  {
+    error && (
+      <p class="mb-4 max-w-3xl rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  <ProposalTemplateForm
+    action="/api/proposals"
+    submitLabel="Create proposal template"
+    cancelHref="/app/proposals"
+    initial={initial}
+  />
+</AppLayout>

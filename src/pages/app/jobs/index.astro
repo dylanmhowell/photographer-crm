@@ -4,6 +4,10 @@ import AppLayout from "../../../layouts/AppLayout.astro";
 import { jobs } from "../../../db/schema";
 import { formatCents } from "../../../lib/money";
 import { describeSchedule } from "../../../lib/payments-schedule";
+import {
+  isAwaitingProposalSelection,
+  proposalPriceRange,
+} from "../../../lib/proposals";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { statusClass, statusLabel } from "../../../lib/status";
 
@@ -66,12 +70,24 @@ const allJobs = await db.query.jobs.findMany({
                   })}
                 </td>
                 <td class="py-3 pr-3">
-                  <div>{job.package?.name ?? "Custom"}</div>
+                  <div>
+                    {job.proposalSelection
+                      ? job.proposalSelection.addons.length > 0
+                        ? `${job.proposalSelection.packageName} + ${job.proposalSelection.addons.length} add-on${job.proposalSelection.addons.length === 1 ? "" : "s"}`
+                        : job.proposalSelection.packageName
+                      : job.proposalSnapshot
+                        ? `${job.proposalSnapshot.templateName} (awaiting pick)`
+                        : (job.package?.name ?? "Custom")}
+                  </div>
                   <div class="text-[var(--color-ink-muted)]">
                     {describeSchedule(job.paymentSchedule)}
                   </div>
                 </td>
-                <td class="py-3 pr-3">{formatCents(job.packageTotalCents)}</td>
+                <td class="py-3 pr-3">
+                  {isAwaitingProposalSelection(job) && job.proposalSnapshot
+                    ? proposalPriceRange(job.proposalSnapshot.options)
+                    : formatCents(job.packageTotalCents)}
+                </td>
                 <td class="py-3">
                   <span class:list={["status-pill", statusClass(job.status)]}>
                     {statusLabel(job.status)}
