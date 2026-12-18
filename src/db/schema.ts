@@ -99,6 +99,7 @@ export const messageChannelEnum = pgEnum("message_channel", ["email", "sms"]);
 export const messageTriggerEnum = pgEnum("message_trigger", [
   "questionnaire",
   "final_payment_reminder",
+  "gallery_ready",
   "before_event",
   "after_event",
   "manual",
@@ -130,6 +131,8 @@ export const workspaces = pgTable("workspaces", {
   /** Encrypted or env-backed in production; stored for multi-workspace later */
   paypalMode: text("paypal_mode").notNull().default("sandbox"),
   defaultContractBody: text("default_contract_body"),
+  /** Preferred external gallery provider id (e.g. "pic-time", "pixieset", "other") */
+  defaultGalleryProvider: text("default_gallery_provider"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -254,6 +257,19 @@ export const jobs = pgTable(
     finalReminderSentAt: timestamp("final_reminder_sent_at", {
       withTimezone: true,
     }),
+    /** Final image gallery delivery fields (provider-agnostic: Pic-Time, Pixieset, etc.) */
+    galleryProvider: text("gallery_provider"),
+    galleryUrl: text("gallery_url"),
+    galleryPassword: text("gallery_password"),
+    galleryDownloadPin: text("gallery_download_pin"),
+    galleryCoverImageUrl: text("gallery_cover_image_url"),
+    galleryMessage: text("gallery_message"),
+    galleryExpiresAt: timestamp("gallery_expires_at", { withTimezone: true }),
+    galleryRequireFullPayment: boolean("gallery_require_full_payment")
+      .notNull()
+      .default(false),
+    gallerySharedAt: timestamp("gallery_shared_at", { withTimezone: true }),
+    galleryViewedAt: timestamp("gallery_viewed_at", { withTimezone: true }),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

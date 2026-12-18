@@ -63,6 +63,17 @@ export const NOTICE_MESSAGES = {
     "Your package selection is locked because the contract is signed or a payment was completed.",
   proposal_invalid_selection:
     "Please choose a valid package and add-ons from this proposal.",
+  gallery_saved: "Gallery saved as draft (not yet visible to the client).",
+  gallery_shared: "Gallery shared on the client portal and notification sent.",
+  gallery_shared_no_notify: "Gallery published to the client portal.",
+  gallery_resent: "Gallery notification re-sent to the client.",
+  gallery_unshared: "Gallery hidden from the client portal.",
+  gallery_removed: "Gallery removed from this job.",
+  gallery_invalid_url: "Gallery URL must be a valid public https:// link.",
+  gallery_invalid_cover_url: "Cover image URL must be a valid public https:// link.",
+  gallery_invalid_date: "Please enter a valid gallery expiration date.",
+  gallery_not_ready: "Add a gallery link before sharing with the client.",
+  gallery_locked: "Complete your remaining balance to unlock your image gallery.",
 } as const;
 
 export type NoticeCode = keyof typeof NOTICE_MESSAGES;

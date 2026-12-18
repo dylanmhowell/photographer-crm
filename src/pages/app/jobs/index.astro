@@ -89,9 +89,22 @@ const allJobs = await db.query.jobs.findMany({
                     : formatCents(job.packageTotalCents)}
                 </td>
                 <td class="py-3">
-                  <span class:list={["status-pill", statusClass(job.status)]}>
-                    {statusLabel(job.status)}
-                  </span>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class:list={["status-pill", statusClass(job.status)]}>
+                      {statusLabel(job.status)}
+                    </span>
+                    {
+                      job.gallerySharedAt ? (
+                        <span class="status-pill bg-emerald-100 text-emerald-900">
+                          {job.galleryViewedAt ? "gallery viewed" : "gallery shared"}
+                        </span>
+                      ) : job.galleryUrl ? (
+                        <span class="status-pill bg-stone-200 text-stone-700">
+                          gallery draft
+                        </span>
+                      ) : null
+                    }
+                  </div>
                 </td>
               </tr>
             ))}
