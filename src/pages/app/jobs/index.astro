@@ -51,7 +51,11 @@ const allJobs = await db.query.jobs.findMany({
                   <a class="font-semibold hover:underline" href={`/app/jobs/${job.id}`}>
                     {job.title}
                   </a>
-                  <div class="text-[var(--color-ink-muted)]">{job.client.name}</div>
+                  <div class="text-[var(--color-ink-muted)]">
+                    <a class="hover:underline" href={`/app/clients/${job.client.id}`}>
+                      {job.client.name}
+                    </a>
+                  </div>
                 </td>
                 <td class="py-3 pr-3">
                   {job.eventDate.toLocaleDateString("en-US", {

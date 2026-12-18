@@ -16,6 +16,8 @@ import { renderContractTemplate } from "./workspace";
 export type CreateJobInput = {
   workspaceId: string;
   packageId: string;
+  /** Optional existing client id in this workspace to attach the job to */
+  existingClientId?: string;
   clientName: string;
   clientEmail: string;
   secondaryName?: string;
@@ -42,16 +44,41 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
   });
   if (!workspace) throw new Error("Workspace not found");
 
-  const clientId = createId();
-  await db.insert(clients).values({
-    id: clientId,
-    workspaceId: input.workspaceId,
-    name: input.clientName,
-    email: input.clientEmail,
-    phone: input.phone,
-    secondaryName: input.secondaryName,
-    secondaryEmail: input.secondaryEmail,
-  });
+  let clientId: string;
+  if (input.existingClientId) {
+    const existingClient = await db.query.clients.findFirst({
+      where: and(
+        eq(clients.id, input.existingClientId),
+        eq(clients.workspaceId, input.workspaceId),
+      ),
+    });
+    if (!existingClient) throw new Error("Client not found");
+    clientId = existingClient.id;
+    await db
+      .update(clients)
+      .set({
+        name: input.clientName,
+        email: input.clientEmail,
+        phone: input.phone ?? existingClient.phone,
+        secondaryName: input.secondaryName ?? existingClient.secondaryName,
+        secondaryEmail: input.secondaryEmail ?? existingClient.secondaryEmail,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(eq(clients.id, clientId), eq(clients.workspaceId, input.workspaceId)),
+      );
+  } else {
+    clientId = createId();
+    await db.insert(clients).values({
+      id: clientId,
+      workspaceId: input.workspaceId,
+      name: input.clientName,
+      email: input.clientEmail,
+      phone: input.phone,
+      secondaryName: input.secondaryName,
+      secondaryEmail: input.secondaryEmail,
+    });
+  }
 
   const totalCents = input.packageTotalCents ?? pkg.priceCents;
   const schedule = pkg.paymentSchedule as PaymentSchedule;

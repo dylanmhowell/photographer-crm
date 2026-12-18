@@ -39,7 +39,13 @@ const canSignwellCounterSign =
       <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/jobs">← Jobs</a>
       <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">{job.title}</h1>
       <p class="mt-1 text-[var(--color-ink-muted)]">
-        {job.client.name} · {job.client.email}
+        <a
+          class="font-semibold text-[var(--color-ink)] hover:underline"
+          href={`/app/clients/${job.client.id}`}
+        >
+          {job.client.name}
+        </a>{" "}
+        · {job.client.email}
         {
           job.package && (
             <>

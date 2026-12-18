@@ -6,9 +6,13 @@ import { requirePhotographer } from "../../../lib/request";
 
 const createJobSchema = z.object({
   packageId: z.string().trim().min(1).max(64),
+  existingClientId: z.string().trim().max(64).optional(),
   clientName: z.string().trim().min(1).max(120),
   clientEmail: z.string().trim().max(254).pipe(z.email()),
   secondaryName: z.string().trim().max(120).optional(),
+  secondaryEmail: z
+    .union([z.literal(""), z.string().trim().max(254).pipe(z.email())])
+    .optional(),
   phone: z.string().trim().max(40).optional(),
   notes: z.string().trim().max(5_000).optional(),
   eventDateRaw: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -24,9 +28,11 @@ export const POST: APIRoute = async (context) => {
   const form = await context.request.formData();
   const parsed = createJobSchema.safeParse({
     packageId: String(form.get("packageId") ?? ""),
+    existingClientId: String(form.get("existingClientId") ?? "").trim() || undefined,
     clientName: String(form.get("clientName") ?? ""),
     clientEmail: String(form.get("clientEmail") ?? ""),
     secondaryName: String(form.get("secondaryName") ?? "").trim() || undefined,
+    secondaryEmail: String(form.get("secondaryEmail") ?? "").trim() || undefined,
     phone: String(form.get("phone") ?? "").trim() || undefined,
     notes: String(form.get("notes") ?? "").trim() || undefined,
     eventDateRaw: String(form.get("eventDate") ?? "").trim(),
@@ -43,9 +49,11 @@ export const POST: APIRoute = async (context) => {
 
   const {
     packageId,
+    existingClientId,
     clientName,
     clientEmail,
     secondaryName,
+    secondaryEmail,
     phone,
     notes,
     eventDateRaw,
@@ -70,9 +78,11 @@ export const POST: APIRoute = async (context) => {
     const { jobId } = await createJobFromPackage(db, {
       workspaceId: workspace.id,
       packageId,
+      existingClientId,
       clientName,
       clientEmail,
       secondaryName,
+      secondaryEmail: secondaryEmail || undefined,
       phone,
       notes,
       eventDate,

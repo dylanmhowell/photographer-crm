@@ -78,7 +78,10 @@ const expectedCents = openJobs.reduce((sum, job) => {
                   {job.title}
                 </a>
                 <p class="text-sm text-[var(--color-ink-muted)]">
-                  {job.client.name} ·{" "}
+                  <a class="hover:underline" href={`/app/clients/${job.client.id}`}>
+                    {job.client.name}
+                  </a>{" "}
+                  ·{" "}
                   {job.eventDate.toLocaleDateString("en-US", {
                     month: "short",
                     day: "numeric",

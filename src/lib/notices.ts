@@ -35,6 +35,9 @@ export const NOTICE_MESSAGES = {
   signwell_declined: "Contract signing was declined.",
   link_rotated: "Client portal link regenerated. Share the new link with your client.",
   rate_limited: "Too many requests. Please wait a moment and try again.",
+  client_created: "Client saved.",
+  client_updated: "Client details updated.",
+  client_deleted: "Client deleted.",
 } as const;
 
 export type NoticeCode = keyof typeof NOTICE_MESSAGES;
@@ -49,6 +52,11 @@ export const ERROR_MESSAGES = {
   invalid_date: "Please choose a valid event date.",
   invalid_amount: "Please enter a valid non-negative package total.",
   job_create_failed: "Could not create job. Please check your inputs and try again.",
+  invalid_client: "Please enter a valid name and email address.",
+  client_create_failed: "Could not save client. Please check your inputs and try again.",
+  client_update_failed: "Could not update client. Please check your inputs and try again.",
+  client_has_jobs: "Cannot delete a client who has existing jobs.",
+  client_not_found: "Client not found.",
   unauthorized_workspace:
     "This account does not have access to this studio instance.",
 } as const;

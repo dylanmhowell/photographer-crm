@@ -1,7 +1,7 @@
 ---
 import { asc, and, eq } from "drizzle-orm";
 import AppLayout from "../../../layouts/AppLayout.astro";
-import { packages } from "../../../db/schema";
+import { clients, packages } from "../../../db/schema";
 import { formatCents } from "../../../lib/money";
 import { resolveError } from "../../../lib/notices";
 import { describeSchedule } from "../../../lib/payments-schedule";
@@ -11,10 +11,20 @@ const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { db, workspace } = auth;
-const pkgs = await db.query.packages.findMany({
-  where: and(eq(packages.workspaceId, workspace.id), eq(packages.active, true)),
-  orderBy: [asc(packages.sortOrder)],
-});
+const [pkgs, existingClients] = await Promise.all([
+  db.query.packages.findMany({
+    where: and(eq(packages.workspaceId, workspace.id), eq(packages.active, true)),
+    orderBy: [asc(packages.sortOrder)],
+  }),
+  db.query.clients.findMany({
+    where: eq(clients.workspaceId, workspace.id),
+    orderBy: [asc(clients.name)],
+  }),
+]);
+
+const requestedClientId = Astro.url.searchParams.get("clientId")?.trim() || "";
+const selectedClient =
+  existingClients.find((c) => c.id === requestedClientId) ?? null;
 
 const error = resolveError(Astro.url.searchParams.get("error"));
 ---
@@ -49,26 +59,80 @@ const error = resolveError(Astro.url.searchParams.get("error"));
       </select>
     </div>
 
+    {
+      existingClients.length > 0 && (
+        <div class="field">
+          <label for="existingClientId">Existing client / lead (optional)</label>
+          <select id="existingClientId" name="existingClientId">
+            <option value="">Create new client</option>
+            {existingClients.map((c) => (
+              <option
+                value={c.id}
+                selected={selectedClient?.id === c.id}
+                data-name={c.name}
+                data-email={c.email}
+                data-phone={c.phone ?? ""}
+                data-secondary-name={c.secondaryName ?? ""}
+                data-secondary-email={c.secondaryEmail ?? ""}
+              >
+                {c.name} ({c.email})
+              </option>
+            ))}
+          </select>
+        </div>
+      )
+    }
+
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="field">
         <label for="clientName">Client name</label>
-        <input id="clientName" name="clientName" required />
+        <input
+          id="clientName"
+          name="clientName"
+          required
+          value={selectedClient?.name ?? ""}
+        />
       </div>
       <div class="field">
         <label for="clientEmail">Client email</label>
-        <input id="clientEmail" name="clientEmail" type="email" required />
+        <input
+          id="clientEmail"
+          name="clientEmail"
+          type="email"
+          required
+          value={selectedClient?.email ?? ""}
+        />
       </div>
     </div>
 
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="field">
         <label for="secondaryName">Partner / secondary name</label>
-        <input id="secondaryName" name="secondaryName" />
+        <input
+          id="secondaryName"
+          name="secondaryName"
+          value={selectedClient?.secondaryName ?? ""}
+        />
       </div>
       <div class="field">
         <label for="phone">Phone</label>
-        <input id="phone" name="phone" type="tel" />
+        <input
+          id="phone"
+          name="phone"
+          type="tel"
+          value={selectedClient?.phone ?? ""}
+        />
       </div>
+    </div>
+
+    <div class="field">
+      <label for="secondaryEmail">Partner / secondary email</label>
+      <input
+        id="secondaryEmail"
+        name="secondaryEmail"
+        type="email"
+        value={selectedClient?.secondaryEmail ?? ""}
+      />
     </div>
 
     <div class="grid gap-4 sm:grid-cols-2">
@@ -96,7 +160,49 @@ const error = resolveError(Astro.url.searchParams.get("error"));
 
     <div class="flex flex-wrap gap-3">
       <button class="btn btn-primary" type="submit">Create &amp; open proposal</button>
-      <a class="btn btn-secondary" href="/app/jobs">Cancel</a>
+      <a
+        class="btn btn-secondary"
+        href={selectedClient ? `/app/clients/${selectedClient.id}` : "/app/jobs"}
+      >
+        Cancel
+      </a>
     </div>
   </form>
 </AppLayout>
+
+<script>
+  const clientSelect = document.getElementById(
+    "existingClientId",
+  ) as HTMLSelectElement | null;
+  const nameInput = document.getElementById("clientName") as HTMLInputElement | null;
+  const emailInput = document.getElementById("clientEmail") as HTMLInputElement | null;
+  const phoneInput = document.getElementById("phone") as HTMLInputElement | null;
+  const secondaryNameInput = document.getElementById(
+    "secondaryName",
+  ) as HTMLInputElement | null;
+  const secondaryEmailInput = document.getElementById(
+    "secondaryEmail",
+  ) as HTMLInputElement | null;
+
+  if (clientSelect) {
+    clientSelect.addEventListener("change", () => {
+      const option = clientSelect.selectedOptions[0];
+      if (!option || !option.value) {
+        if (nameInput) nameInput.value = "";
+        if (emailInput) emailInput.value = "";
+        if (phoneInput) phoneInput.value = "";
+        if (secondaryNameInput) secondaryNameInput.value = "";
+        if (secondaryEmailInput) secondaryEmailInput.value = "";
+        return;
+      }
+
+      if (nameInput) nameInput.value = option.dataset.name ?? "";
+      if (emailInput) emailInput.value = option.dataset.email ?? "";
+      if (phoneInput) phoneInput.value = option.dataset.phone ?? "";
+      if (secondaryNameInput)
+        secondaryNameInput.value = option.dataset.secondaryName ?? "";
+      if (secondaryEmailInput)
+        secondaryEmailInput.value = option.dataset.secondaryEmail ?? "";
+    });
+  }
+</script>
