@@ -11,6 +11,10 @@ import {
   getClientIp,
   timingSafeEqual,
 } from "../../../../../lib/security";
+import {
+  recordProposalEvent,
+  sanitizeUserAgent,
+} from "../../../../../lib/tracking";
 
 export const GET: APIRoute = async (context) => {
   const token = context.params.token!;
@@ -89,6 +93,23 @@ export const GET: APIRoute = async (context) => {
       providerOrderId: payment.providerOrderId,
       providerCaptureId: capture.id,
     });
+
+    try {
+      await recordProposalEvent(db, {
+        workspaceId: job.workspaceId,
+        jobId: job.id,
+        type: "payment_completed",
+        metadata: {
+          paymentId: payment.id,
+          paymentKind: payment.kind,
+          amountCents: payment.amountCents,
+        },
+        ip,
+        userAgent: sanitizeUserAgent(context.request),
+      });
+    } catch (err) {
+      console.error("Failed to log payment_completed event", err);
+    }
 
     return context.redirect(`/c/${safeToken}?notice=payment_received`);
   } catch (error) {

@@ -7,6 +7,11 @@ import { balanceDueCents, describeSchedule } from "../../../lib/payments-schedul
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusClass, statusLabel } from "../../../lib/status";
+import {
+  describeProposalEvent,
+  emailKindLabel,
+  formatStudioDateTime,
+} from "../../../lib/tracking";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -23,14 +28,31 @@ const portalUrl = new URL(
   `/c/${encodeURIComponent(job.clientToken)}`,
   env.APP_URL,
 ).toString();
+const previewPortalUrl = `${portalUrl}?preview=1`;
 const balance = balanceDueCents(job.packageTotalCents, job.payments);
 const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const signwellConfigured = isSignWellConfigured(env);
+const resendWebhookConfigured = Boolean(env.RESEND_WEBHOOK_SECRET);
+const totalEmailOpens = job.emailLogs.reduce((sum, e) => sum + e.openCount, 0);
+const totalEmailClicks = job.emailLogs.reduce((sum, e) => sum + e.clickCount, 0);
 const canSignwellCounterSign =
   signwellConfigured &&
   Boolean(job.signwellDocumentId) &&
   Boolean(job.clientSignedAt) &&
   !job.photographerSignedAt;
+
+function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string {
+  switch (tone) {
+    case "success":
+      return "bg-teal-600";
+    case "accent":
+      return "bg-sky-600";
+    case "warn":
+      return "bg-rose-600";
+    default:
+      return "bg-stone-400";
+  }
+}
 ---
 
 <AppLayout title={job.title} workspaceName={workspace.businessName ?? workspace.name}>
@@ -97,13 +119,18 @@ const canSignwellCounterSign =
         <p class="mb-2 text-sm font-semibold text-[var(--color-ink-muted)]">Client portal link</p>
         <div class="flex flex-wrap gap-2">
           <input class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm" readonly value={portalUrl} />
-          <a class="btn btn-secondary" href={portalUrl} target="_blank" rel="noreferrer">Open</a>
+          <a class="btn btn-secondary" href={previewPortalUrl} target="_blank" rel="noreferrer">Preview</a>
+          {job.status !== "cancelled" && (
+            <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}/send-proposal`}>
+              <button class="btn btn-primary" type="submit">Email proposal</button>
+            </form>
+          )}
           <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}/rotate-token`}>
             <button class="btn btn-secondary" type="submit">Regenerate link</button>
           </form>
         </div>
         <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
-          Regenerating immediately revokes the previous client link.
+          Preview opens without counting as a client view. Regenerating immediately revokes the previous link.
         </p>
       </div>
 
@@ -164,6 +191,153 @@ const canSignwellCounterSign =
     </section>
 
     <aside class="space-y-4">
+      <section class="panel space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold">Proposal activity</h2>
+          {
+            job.proposalViewCount > 0 ? (
+              <span class="status-pill bg-sky-100 text-sky-900">
+                Viewed {job.proposalViewCount}×
+              </span>
+            ) : (
+              <span class="status-pill bg-stone-100 text-stone-700">Not viewed</span>
+            )
+          }
+        </div>
+
+        <div class="grid gap-3 text-sm sm:grid-cols-2">
+          <div class="rounded-lg bg-black/5 p-3">
+            <p class="font-semibold">Portal views</p>
+            {
+              job.proposalFirstViewedAt ? (
+                <div class="mt-1 space-y-0.5 text-xs text-[var(--color-ink-muted)]">
+                  <p>
+                    First: {formatStudioDateTime(job.proposalFirstViewedAt, workspace.timezone)}
+                  </p>
+                  {job.proposalLastViewedAt &&
+                    job.proposalLastViewedAt.getTime() !== job.proposalFirstViewedAt.getTime() && (
+                      <p>
+                        Last: {formatStudioDateTime(job.proposalLastViewedAt, workspace.timezone)}
+                      </p>
+                    )}
+                </div>
+              ) : (
+                <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+                  Waiting for client to open the link
+                </p>
+              )
+            }
+          </div>
+          <div class="rounded-lg bg-black/5 p-3">
+            <p class="font-semibold">Emails</p>
+            {
+              job.emailLogs.length > 0 ? (
+                <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+                  {job.emailLogs.length} sent · {totalEmailOpens} open{totalEmailOpens === 1 ? "" : "s"} · {totalEmailClicks} click{totalEmailClicks === 1 ? "" : "s"}
+                </p>
+              ) : (
+                <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+                  No emails sent yet
+                </p>
+              )
+            }
+          </div>
+        </div>
+
+        {
+          job.emailLogs.length > 0 && (
+            <div class="space-y-2">
+              <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                Sent emails
+              </p>
+              <ul class="space-y-2 text-xs">
+                {job.emailLogs.map((entry) => (
+                  <li class="rounded-lg border border-[var(--color-line)] bg-white p-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-semibold">{emailKindLabel(entry.kind)}</span>
+                      <span class="text-[var(--color-ink-muted)]">
+                        {formatStudioDateTime(entry.sentAt, workspace.timezone)}
+                      </span>
+                    </div>
+                    <p class="mt-0.5 truncate text-[var(--color-ink-muted)]">
+                      {entry.subject}
+                    </p>
+                    <div class="mt-1.5 flex flex-wrap gap-1.5">
+                      {entry.bouncedAt && (
+                        <span class="rounded-full bg-rose-100 px-2 py-0.5 font-medium text-rose-900">
+                          Bounced
+                        </span>
+                      )}
+                      {entry.openCount > 0 && (
+                        <span class="rounded-full bg-sky-100 px-2 py-0.5 font-medium text-sky-900">
+                          Opened {entry.openCount}×
+                        </span>
+                      )}
+                      {entry.clickCount > 0 && (
+                        <span class="rounded-full bg-teal-100 px-2 py-0.5 font-medium text-teal-900">
+                          Clicked {entry.clickCount}×
+                        </span>
+                      )}
+                      {!entry.bouncedAt && entry.openCount === 0 && entry.clickCount === 0 && (
+                        <span class="rounded-full bg-stone-100 px-2 py-0.5 font-medium text-stone-700">
+                          {entry.deliveredAt ? "Delivered" : "Sent"}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {!resendWebhookConfigured && (
+                <p class="text-xs text-[var(--color-ink-muted)]">
+                  Set <code>RESEND_WEBHOOK_SECRET</code> and point a Resend webhook at{" "}
+                  <code>/api/webhooks/resend</code> to track email opens and clicks.
+                </p>
+              )}
+            </div>
+          )
+        }
+
+        {
+          job.proposalEvents.length > 0 && (
+            <div class="space-y-2">
+              <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                Recent timeline
+              </p>
+              <ul class="max-h-64 space-y-2 overflow-y-auto pr-1 text-xs">
+                {job.proposalEvents.map((event) => {
+                  const described = describeProposalEvent(event);
+                  return (
+                    <li class="flex items-start gap-2.5 border-t border-[var(--color-line)] pt-2 first:border-0 first:pt-0">
+                      <span
+                        class:list={[
+                          "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                          eventDotClass(described.tone),
+                        ]}
+                      />
+                      <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-baseline justify-between gap-2">
+                          <span class="font-medium text-[var(--color-ink)]">
+                            {described.label}
+                          </span>
+                          <span class="text-[var(--color-ink-muted)]">
+                            {formatStudioDateTime(event.createdAt, workspace.timezone)}
+                          </span>
+                        </div>
+                        {described.detail && (
+                          <p class="mt-0.5 truncate text-[var(--color-ink-muted)]" title={described.detail}>
+                            {described.detail}
+                          </p>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )
+        }
+      </section>
+
       <section class="panel">
         <h2 class="mb-3 text-lg font-semibold">Payments</h2>
         <ul class="space-y-3">

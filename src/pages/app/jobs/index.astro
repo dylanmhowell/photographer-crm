@@ -6,6 +6,7 @@ import { formatCents } from "../../../lib/money";
 import { describeSchedule } from "../../../lib/payments-schedule";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { statusClass, statusLabel } from "../../../lib/status";
+import { formatStudioDateTime } from "../../../lib/tracking";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -13,7 +14,18 @@ if (auth.redirected) return auth.response;
 const { db, workspace } = auth;
 const allJobs = await db.query.jobs.findMany({
   where: eq(jobs.workspaceId, workspace.id),
-  with: { client: true, package: true },
+  with: {
+    client: true,
+    package: true,
+    emailLogs: {
+      columns: {
+        firstOpenedAt: true,
+        openCount: true,
+        clickCount: true,
+        sentAt: true,
+      },
+    },
+  },
   orderBy: [desc(jobs.eventDate)],
 });
 ---
@@ -41,40 +53,67 @@ const allJobs = await db.query.jobs.findMany({
               <th class="pb-3 pr-3 font-semibold">Date</th>
               <th class="pb-3 pr-3 font-semibold">Package</th>
               <th class="pb-3 pr-3 font-semibold">Total</th>
+              <th class="pb-3 pr-3 font-semibold">Activity</th>
               <th class="pb-3 font-semibold">Status</th>
             </tr>
           </thead>
           <tbody>
-            {allJobs.map((job) => (
-              <tr class="border-b border-[var(--color-line)] last:border-0">
-                <td class="py-3 pr-3">
-                  <a class="font-semibold hover:underline" href={`/app/jobs/${job.id}`}>
-                    {job.title}
-                  </a>
-                  <div class="text-[var(--color-ink-muted)]">{job.client.name}</div>
-                </td>
-                <td class="py-3 pr-3">
-                  {job.eventDate.toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                    timeZone: workspace.timezone,
-                  })}
-                </td>
-                <td class="py-3 pr-3">
-                  <div>{job.package?.name ?? "Custom"}</div>
-                  <div class="text-[var(--color-ink-muted)]">
-                    {describeSchedule(job.paymentSchedule)}
-                  </div>
-                </td>
-                <td class="py-3 pr-3">{formatCents(job.packageTotalCents)}</td>
-                <td class="py-3">
-                  <span class:list={["status-pill", statusClass(job.status)]}>
-                    {statusLabel(job.status)}
-                  </span>
-                </td>
-              </tr>
-            ))}
+            {allJobs.map((job) => {
+              const emailOpens = job.emailLogs.reduce((sum, e) => sum + e.openCount, 0);
+              const emailClicks = job.emailLogs.reduce((sum, e) => sum + e.clickCount, 0);
+              return (
+                <tr class="border-b border-[var(--color-line)] last:border-0">
+                  <td class="py-3 pr-3">
+                    <a class="font-semibold hover:underline" href={`/app/jobs/${job.id}`}>
+                      {job.title}
+                    </a>
+                    <div class="text-[var(--color-ink-muted)]">{job.client.name}</div>
+                  </td>
+                  <td class="py-3 pr-3">
+                    {job.eventDate.toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                      timeZone: workspace.timezone,
+                    })}
+                  </td>
+                  <td class="py-3 pr-3">
+                    <div>{job.package?.name ?? "Custom"}</div>
+                    <div class="text-[var(--color-ink-muted)]">
+                      {describeSchedule(job.paymentSchedule)}
+                    </div>
+                  </td>
+                  <td class="py-3 pr-3">{formatCents(job.packageTotalCents)}</td>
+                  <td class="py-3 pr-3 text-xs">
+                    {job.proposalViewCount > 0 ? (
+                      <div>
+                        <span class="font-medium text-sky-900">
+                          Viewed {job.proposalViewCount}×
+                        </span>
+                        {job.proposalLastViewedAt && (
+                          <div class="text-[var(--color-ink-muted)]">
+                            {formatStudioDateTime(job.proposalLastViewedAt, workspace.timezone)}
+                          </div>
+                        )}
+                      </div>
+                    ) : emailOpens > 0 || emailClicks > 0 ? (
+                      <div class="text-[var(--color-ink-muted)]">
+                        Email opened {emailOpens}×{emailClicks > 0 ? ` · ${emailClicks} click${emailClicks === 1 ? "" : "s"}` : ""}
+                      </div>
+                    ) : (
+                      <span class="text-[var(--color-ink-muted)]">
+                        {job.emailLogs.length > 0 ? "Email sent" : "Not viewed"}
+                      </span>
+                    )}
+                  </td>
+                  <td class="py-3">
+                    <span class:list={["status-pill", statusClass(job.status)]}>
+                      {statusLabel(job.status)}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )
