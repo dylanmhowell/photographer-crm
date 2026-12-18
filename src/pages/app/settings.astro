@@ -2,6 +2,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import AppLayout from "../../layouts/AppLayout.astro";
+import SettingsNav from "../../components/SettingsNav.astro";
 import { workspaces } from "../../db/schema";
 import {
   BODY_FONTS,
@@ -120,13 +121,15 @@ const integrations = [
 
 <AppLayout title="Settings" workspaceName={workspace.businessName ?? workspace.name}>
   <link slot="head" href={googleFontsHref(brand)} rel="stylesheet" />
-  <div class="mb-8">
+  <div class="mb-6">
     <h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
     <p class="mt-1 text-[var(--color-ink-muted)]">
-      Studio details, client-facing brand, and the default contract template. Integrations are
-      configured via environment variables (see <code>.env.example</code>).
+      Studio details, client-facing brand, automated message templates, and the default contract.
+      Integrations are configured via environment variables (see <code>.env.example</code>).
     </p>
   </div>
+
+  <SettingsNav />
 
   {
     notice && (

@@ -1,0 +1,574 @@
+---
+import type { MessageChannel, MessageTrigger } from "../db/schema";
+import type { ResolvedBrand } from "../lib/brand";
+import {
+  TEMPLATE_MERGE_FIELDS,
+  TRIGGER_OPTIONS,
+  buildSampleTemplateVars,
+  describeTrigger,
+  renderEmailSubject,
+  renderMessageText,
+} from "../lib/templates";
+
+type Props = {
+  mode: "create" | "edit";
+  studioName: string;
+  brand: ResolvedBrand;
+  isSystem?: boolean;
+  initial: {
+    name: string;
+    channel: MessageChannel;
+    trigger: MessageTrigger;
+    offsetDays: number | null;
+    subject: string;
+    body: string;
+    ctaLabel: string;
+    enabled: boolean;
+  };
+  submitLabel: string;
+};
+
+const {
+  mode,
+  studioName,
+  brand,
+  isSystem = false,
+  initial,
+  submitLabel,
+} = Astro.props;
+
+const sampleVars = buildSampleTemplateVars(studioName);
+const initialSubjectPreview = renderEmailSubject(
+  initial.subject || initial.name || "Message subject",
+  sampleVars,
+);
+const initialBodyRendered = renderMessageText(initial.body, sampleVars);
+const initialParagraphs = initialBodyRendered
+  .split(/\r?\n\s*\r?\n/)
+  .map((b) => b.trim())
+  .filter(Boolean);
+const initialCtaRendered = initial.ctaLabel.trim()
+  ? renderMessageText(initial.ctaLabel.trim(), sampleVars)
+  : "";
+const showOffsetInitially =
+  initial.trigger === "before_event" || initial.trigger === "after_event";
+const triggerMetaMap = Object.fromEntries(
+  TRIGGER_OPTIONS.map((t) => [t.value, t.description]),
+);
+---
+
+<div
+  id="template-editor-root"
+  class="grid gap-6 lg:grid-cols-[1.25fr_1fr] lg:items-start"
+  data-sample-vars={JSON.stringify(sampleVars)}
+  data-trigger-descriptions={JSON.stringify(triggerMetaMap)}
+  data-channel-locked={isSystem ? "true" : "false"}
+>
+  <form class="panel grid gap-5" method="POST">
+    <input type="hidden" name="action" value={mode === "create" ? "create" : "save"} />
+
+    <div class="field">
+      <label for="tpl-name">Template name</label>
+      <input
+        id="tpl-name"
+        name="name"
+        required
+        maxlength="120"
+        placeholder="e.g. Day-before confirmation text"
+        value={initial.name}
+      />
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="tpl-channel">Channel</label>
+        {
+          isSystem ? (
+            <>
+              <input type="hidden" name="channel" id="tpl-channel" value={initial.channel} />
+              <div class="flex h-[42px] items-center rounded-lg border border-[var(--color-line)] bg-black/5 px-3 text-sm font-semibold">
+                {initial.channel === "email" ? "Email (Resend)" : "Text / SMS (Twilio)"}
+              </div>
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Built-in channel is fixed. Duplicate to create a custom template on another channel.
+              </p>
+            </>
+          ) : (
+            <select id="tpl-channel" name="channel">
+              <option value="email" selected={initial.channel === "email"}>
+                Email (Resend)
+              </option>
+              <option value="sms" selected={initial.channel === "sms"}>
+                Text / SMS (Twilio)
+              </option>
+            </select>
+          )
+        }
+      </div>
+
+      <div class="field">
+        <label for="tpl-trigger">When it sends</label>
+        {
+          isSystem ? (
+            <>
+              <input type="hidden" name="trigger" id="tpl-trigger" value={initial.trigger} />
+              <div class="flex h-[42px] items-center rounded-lg border border-[var(--color-line)] bg-black/5 px-3 text-sm font-semibold">
+                {describeTrigger(initial.trigger, initial.offsetDays)}
+              </div>
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Timing comes from each package's automation rules.
+              </p>
+            </>
+          ) : (
+            <>
+              <select id="tpl-trigger" name="trigger">
+                {TRIGGER_OPTIONS.map((opt) => (
+                  <option value={opt.value} selected={initial.trigger === opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p id="tpl-trigger-desc" class="text-xs text-[var(--color-ink-muted)]">
+                {triggerMetaMap[initial.trigger]}
+              </p>
+            </>
+          )
+        }
+      </div>
+    </div>
+
+    <div
+      id="tpl-offset-group"
+      class:list={["field", !showOffsetInitially && "hidden"]}
+    >
+      <label id="tpl-offset-label" for="tpl-offset-days">
+        {initial.trigger === "after_event" ? "Days after event" : "Days before event"}
+      </label>
+      <div class="flex items-center gap-2">
+        <input
+          id="tpl-offset-days"
+          name="offsetDays"
+          type="number"
+          min="0"
+          max="365"
+          step="1"
+          value={initial.offsetDays ?? 1}
+          class="w-28"
+        />
+        <span class="text-sm text-[var(--color-ink-muted)]">
+          days (0 = day of the event; applies to upcoming dates only)
+        </span>
+      </div>
+    </div>
+
+    <div
+      id="tpl-email-subject-group"
+      class:list={["field", initial.channel === "sms" && "hidden"]}
+    >
+      <label for="tpl-subject">Email subject</label>
+      <input
+        id="tpl-subject"
+        name="subject"
+        maxlength="200"
+        required={initial.channel === "email"}
+        placeholder="e.g. Looking forward to your session, {{clientFirstName}}!"
+        value={initial.subject}
+      />
+    </div>
+
+    <div class="field">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label for="tpl-body">Message body</label>
+        <span
+          id="tpl-sms-counter"
+          class:list={[
+            "text-xs font-medium text-[var(--color-ink-muted)]",
+            initial.channel !== "sms" && "hidden",
+          ]}
+        >
+          {initialBodyRendered.length} chars (preview)
+        </span>
+      </div>
+      <textarea
+        id="tpl-body"
+        name="body"
+        rows={initial.channel === "sms" ? 5 : 9}
+        required
+        placeholder={initial.channel === "sms"
+          ? "{{businessName}}: Reminder for {{jobTitle}} on {{eventDate}}. Details: {{portalUrl}}"
+          : "Hi {{clientFirstName}},\n\nWrite your message here..."}
+      >{initial.body}</textarea>
+      <p id="tpl-body-hint" class="text-xs text-[var(--color-ink-muted)]">
+        {
+          initial.channel === "sms"
+            ? "Keep texts concise. Standard SMS segments are 160 characters (or 70 with emoji)."
+            : "Blank lines create new paragraphs. Emails automatically use your studio logo, colors, and fonts from Brand settings."
+        }
+      </p>
+    </div>
+
+    <div
+      id="tpl-email-cta-group"
+      class:list={["field", initial.channel === "sms" && "hidden"]}
+    >
+      <label for="tpl-cta-label">Client portal button label (optional)</label>
+      <input
+        id="tpl-cta-label"
+        name="ctaLabel"
+        maxlength="80"
+        placeholder="e.g. Open your client portal (leave blank for no button)"
+        value={initial.ctaLabel}
+      />
+      <p class="text-xs text-[var(--color-ink-muted)]">
+        When set, adds a branded button linking directly to the client's portal.
+      </p>
+    </div>
+
+    <div class="rounded-xl border border-[var(--color-line)] bg-white/80 p-3.5">
+      <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+        Insert merge field
+      </p>
+      <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+        Click any field to insert it at your cursor in the subject, body, or button label.
+      </p>
+      <div class="mt-2.5 flex flex-wrap gap-1.5">
+        {
+          TEMPLATE_MERGE_FIELDS.map((field) => (
+            <button
+              type="button"
+              data-merge-token={field.token}
+              title={`${field.label} — e.g. ${field.example}`}
+              class="cursor-pointer rounded-md border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2 py-1 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            >
+              {field.label}{" "}
+              <span class="font-mono text-[11px] text-[var(--color-ink-muted)]">
+                {field.token}
+              </span>
+            </button>
+          ))
+        }
+      </div>
+    </div>
+
+    <label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--color-line)] bg-white/70 p-3">
+      <input
+        id="tpl-enabled"
+        name="enabled"
+        type="checkbox"
+        checked={initial.enabled}
+        class="mt-0.5 h-4 w-4 accent-[var(--color-accent)]"
+      />
+      <span class="text-sm">
+        <span class="block font-semibold">Active</span>
+        <span class="block text-xs text-[var(--color-ink-muted)]">
+          When checked, daily automations will send this template when its trigger matches.
+        </span>
+      </span>
+    </label>
+
+    <div class="flex flex-wrap items-center gap-3 pt-1">
+      <button class="btn btn-primary" type="submit">{submitLabel}</button>
+      <a class="btn btn-secondary" href="/app/settings/templates">Cancel</a>
+    </div>
+  </form>
+
+  <aside class="panel lg:sticky lg:top-5">
+    <div class="mb-3 flex items-center justify-between gap-2">
+      <div>
+        <h2 class="text-base font-semibold">Live preview</h2>
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Rendered with sample wedding job data.
+        </p>
+      </div>
+      <span
+        id="preview-channel-badge"
+        class="status-pill bg-black/5 text-[var(--color-ink)]"
+      >
+        {initial.channel === "email" ? "Email" : "SMS"}
+      </span>
+    </div>
+
+    <div
+      id="preview-email-card"
+      class:list={[
+        "overflow-hidden rounded-xl border border-[var(--color-line)]",
+        initial.channel === "sms" && "hidden",
+      ]}
+    >
+      <div class="border-b border-[var(--color-line)] bg-white px-4 py-2.5 text-xs">
+        <p class="text-[var(--color-ink-muted)]">
+          <span class="font-semibold text-[var(--color-ink)]">To:</span> Alex Rivera
+          &lt;alex@example.com&gt;
+        </p>
+        <p class="mt-1 text-[var(--color-ink-muted)]">
+          <span class="font-semibold text-[var(--color-ink)]">Subject:</span>{" "}
+          <span id="preview-email-subject" class="text-[var(--color-ink)]">
+            {initialSubjectPreview}
+          </span>
+        </p>
+      </div>
+      <div
+        class="p-5"
+        style={`background:${brand.backgroundColor};font-family:${brand.bodyFont.family};color:#1c1917;`}
+      >
+        {
+          brand.logoUrl && (
+            <img
+              src={brand.logoUrl}
+              alt={studioName}
+              class="mb-3 max-h-12 w-auto object-contain"
+            />
+          )
+        }
+        <p
+          class="mb-4 text-lg font-semibold"
+          style={`font-family:${brand.headingFont.family};color:${brand.accentColor};`}
+        >
+          {studioName}
+        </p>
+        <div id="preview-email-body" class="space-y-3 text-sm leading-relaxed">
+          {
+            initialParagraphs.length > 0 ? (
+              initialParagraphs.map((para) => (
+                <p class="whitespace-pre-line">{para}</p>
+              ))
+            ) : (
+              <p class="italic text-[var(--color-ink-muted)]">
+                Your message body will appear here…
+              </p>
+            )
+          }
+        </div>
+        <div
+          id="preview-email-cta-wrap"
+          class:list={["mt-5", !initialCtaRendered && "hidden"]}
+        >
+          <span
+            id="preview-email-cta"
+            class="inline-block rounded-lg px-4 py-2.5 text-sm font-semibold text-white"
+            style={`background:${brand.accentColor};`}
+          >
+            {initialCtaRendered}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="preview-sms-card"
+      class:list={[
+        "rounded-xl border border-[var(--color-line)] bg-white p-4",
+        initial.channel !== "sms" && "hidden",
+      ]}
+    >
+      <div class="mb-3 flex items-center justify-between border-b border-[var(--color-line)] pb-2 text-xs text-[var(--color-ink-muted)]">
+        <span class="font-semibold text-[var(--color-ink)]">{studioName}</span>
+        <span>Text message</span>
+      </div>
+      <div class="rounded-2xl rounded-tl-sm bg-[var(--color-paper)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--color-ink)]">
+        <p id="preview-sms-body" class="whitespace-pre-wrap break-words">
+          {initialBodyRendered || "Your SMS message will appear here…"}
+        </p>
+      </div>
+      <p id="preview-sms-meta" class="mt-3 text-xs text-[var(--color-ink-muted)]">
+        Estimated length: {initialBodyRendered.length} characters
+      </p>
+    </div>
+  </aside>
+</div>
+
+<script>
+  const root = document.getElementById("template-editor-root");
+  if (root) {
+    const sampleVars: Record<string, string> = JSON.parse(
+      root.dataset.sampleVars || "{}",
+    );
+    const triggerDescriptions: Record<string, string> = JSON.parse(
+      root.dataset.triggerDescriptions || "{}",
+    );
+
+    const channelEl = document.getElementById("tpl-channel") as
+      | HTMLSelectElement
+      | HTMLInputElement
+      | null;
+    const triggerEl = document.getElementById("tpl-trigger") as
+      | HTMLSelectElement
+      | HTMLInputElement
+      | null;
+    const triggerDescEl = document.getElementById("tpl-trigger-desc");
+    const offsetGroupEl = document.getElementById("tpl-offset-group");
+    const offsetLabelEl = document.getElementById("tpl-offset-label");
+    const subjectGroupEl = document.getElementById("tpl-email-subject-group");
+    const ctaGroupEl = document.getElementById("tpl-email-cta-group");
+    const smsCounterEl = document.getElementById("tpl-sms-counter");
+    const bodyHintEl = document.getElementById("tpl-body-hint");
+
+    const nameInput = document.getElementById("tpl-name") as HTMLInputElement | null;
+    const subjectInput = document.getElementById("tpl-subject") as HTMLInputElement | null;
+    const bodyInput = document.getElementById("tpl-body") as HTMLTextAreaElement | null;
+    const ctaInput = document.getElementById("tpl-cta-label") as HTMLInputElement | null;
+
+    const previewBadge = document.getElementById("preview-channel-badge");
+    const previewEmailCard = document.getElementById("preview-email-card");
+    const previewEmailSubject = document.getElementById("preview-email-subject");
+    const previewEmailBody = document.getElementById("preview-email-body");
+    const previewEmailCtaWrap = document.getElementById("preview-email-cta-wrap");
+    const previewEmailCta = document.getElementById("preview-email-cta");
+
+    const previewSmsCard = document.getElementById("preview-sms-card");
+    const previewSmsBody = document.getElementById("preview-sms-body");
+    const previewSmsMeta = document.getElementById("preview-sms-meta");
+
+    let lastFocused: HTMLInputElement | HTMLTextAreaElement | null = bodyInput;
+
+    for (const el of [subjectInput, bodyInput, ctaInput]) {
+      el?.addEventListener("focus", () => {
+        lastFocused = el;
+      });
+    }
+
+    function renderVars(template: string): string {
+      return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => sampleVars[key] ?? "");
+    }
+
+    function estimateSmsSegments(text: string): { chars: number; segments: number; unicode: boolean } {
+      const chars = text.length;
+      if (chars === 0) return { chars: 0, segments: 0, unicode: false };
+      // Simple ASCII/GSM-7 heuristic: non-ASCII characters switch SMS encoding to UCS-2 (70/67)
+      const unicode = /[^\u0000-\u007F]/.test(text);
+      const singleLimit = unicode ? 70 : 160;
+      const multiLimit = unicode ? 67 : 153;
+      const segments = chars <= singleLimit ? 1 : Math.ceil(chars / multiLimit);
+      return { chars, segments, unicode };
+    }
+
+    function syncChannelVisibility() {
+      const channel = channelEl?.value === "sms" ? "sms" : "email";
+      const isSms = channel === "sms";
+
+      subjectGroupEl?.classList.toggle("hidden", isSms);
+      ctaGroupEl?.classList.toggle("hidden", isSms);
+      smsCounterEl?.classList.toggle("hidden", !isSms);
+      previewEmailCard?.classList.toggle("hidden", isSms);
+      previewSmsCard?.classList.toggle("hidden", !isSms);
+
+      if (subjectInput) {
+        subjectInput.required = !isSms;
+      }
+      if (bodyInput) {
+        bodyInput.rows = isSms ? 5 : 9;
+      }
+      if (previewBadge) {
+        previewBadge.textContent = isSms ? "SMS" : "Email";
+      }
+      if (bodyHintEl) {
+        bodyHintEl.textContent = isSms
+          ? "Keep texts concise. Standard SMS segments are 160 characters (or 70 with emoji)."
+          : "Blank lines create new paragraphs. Emails automatically use your studio logo, colors, and fonts from Brand settings.";
+      }
+    }
+
+    function syncTriggerVisibility() {
+      const trigger = triggerEl?.value || "manual";
+      const needsOffset = trigger === "before_event" || trigger === "after_event";
+      offsetGroupEl?.classList.toggle("hidden", !needsOffset);
+      if (offsetLabelEl) {
+        offsetLabelEl.textContent =
+          trigger === "after_event" ? "Days after event" : "Days before event";
+      }
+      if (triggerDescEl && triggerDescriptions[trigger]) {
+        triggerDescEl.textContent = triggerDescriptions[trigger];
+      }
+    }
+
+    function updatePreview() {
+      const renderedSubject = renderVars(
+        subjectInput?.value.trim() || nameInput?.value.trim() || "Message subject",
+      )
+        .replace(/[\r\n]+/g, " ")
+        .trim();
+      const renderedBody = renderVars(bodyInput?.value || "");
+      const renderedCta = ctaInput?.value.trim()
+        ? renderVars(ctaInput.value.trim()).trim()
+        : "";
+
+      if (previewEmailSubject) {
+        previewEmailSubject.textContent = renderedSubject;
+      }
+
+      if (previewEmailBody) {
+        previewEmailBody.replaceChildren();
+        const blocks = renderedBody
+          .split(/\r?\n\s*\r?\n/)
+          .map((b) => b.trim())
+          .filter(Boolean);
+        if (blocks.length === 0) {
+          const p = document.createElement("p");
+          p.className = "italic text-[var(--color-ink-muted)]";
+          p.textContent = "Your message body will appear here…";
+          previewEmailBody.appendChild(p);
+        } else {
+          for (const block of blocks) {
+            const p = document.createElement("p");
+            p.className = "whitespace-pre-line";
+            p.textContent = block;
+            previewEmailBody.appendChild(p);
+          }
+        }
+      }
+
+      if (previewEmailCtaWrap && previewEmailCta) {
+        previewEmailCtaWrap.classList.toggle("hidden", !renderedCta);
+        previewEmailCta.textContent = renderedCta;
+      }
+
+      if (previewSmsBody) {
+        previewSmsBody.textContent =
+          renderedBody.trim() || "Your SMS message will appear here…";
+      }
+
+      const smsStats = estimateSmsSegments(renderedBody);
+      const segmentText =
+        smsStats.segments === 0
+          ? "0 chars"
+          : `${smsStats.chars} chars · ${smsStats.segments} SMS ${smsStats.segments === 1 ? "segment" : "segments"}${smsStats.unicode ? " (Unicode)" : ""}`;
+      if (smsCounterEl) {
+        smsCounterEl.textContent = `${segmentText} (preview)`;
+      }
+      if (previewSmsMeta) {
+        previewSmsMeta.textContent = `Estimated with sample data: ${segmentText}`;
+      }
+    }
+
+    channelEl?.addEventListener("change", () => {
+      syncChannelVisibility();
+      updatePreview();
+    });
+    triggerEl?.addEventListener("change", syncTriggerVisibility);
+    for (const el of [nameInput, subjectInput, bodyInput, ctaInput]) {
+      el?.addEventListener("input", updatePreview);
+    }
+
+    root.querySelectorAll<HTMLButtonElement>("[data-merge-token]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const token = btn.dataset.mergeToken || "";
+        const target =
+          lastFocused && !lastFocused.closest(".hidden") ? lastFocused : bodyInput;
+        if (!target || !token) return;
+        const start = target.selectionStart ?? target.value.length;
+        const end = target.selectionEnd ?? target.value.length;
+        const before = target.value.slice(0, start);
+        const after = target.value.slice(end);
+        target.value = `${before}${token}${after}`;
+        const caret = start + token.length;
+        target.focus();
+        target.setSelectionRange(caret, caret);
+        updatePreview();
+      });
+    });
+
+    syncChannelVisibility();
+    syncTriggerVisibility();
+    updatePreview();
+  }
+</script>

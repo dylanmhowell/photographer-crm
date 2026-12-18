@@ -51,6 +51,16 @@ export const paymentStatusEnum = pgEnum("payment_status", [
   "refunded",
 ]);
 
+export const messageChannelEnum = pgEnum("message_channel", ["email", "sms"]);
+
+export const messageTriggerEnum = pgEnum("message_trigger", [
+  "questionnaire",
+  "final_payment_reminder",
+  "before_event",
+  "after_event",
+  "manual",
+]);
+
 // --- App domain ---
 
 export const workspaces = pgTable("workspaces", {
@@ -205,10 +215,55 @@ export const emailLog = pgTable("email_log", {
   sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const messageTemplates = pgTable(
+  "message_templates",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** Stable key for built-in automation templates (e.g. "questionnaire:email"); null for custom templates */
+    systemKey: text("system_key"),
+    name: text("name").notNull(),
+    channel: messageChannelEnum("channel").notNull(),
+    trigger: messageTriggerEnum("trigger").notNull(),
+    /** Days before or after eventDate for before_event / after_event triggers */
+    offsetDays: integer("offset_days"),
+    /** Subject line for email templates; null for SMS */
+    subject: text("subject"),
+    /** Message body supporting {{mergeFields}} */
+    body: text("body").notNull(),
+    /** Optional client portal CTA button label for email templates */
+    ctaLabel: text("cta_label"),
+    enabled: boolean("enabled").notNull().default(true),
+    isSystem: boolean("is_system").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("message_templates_workspace_system_key_idx").on(
+      t.workspaceId,
+      t.systemKey,
+    ),
+  ],
+);
+
+export type MessageTemplate = typeof messageTemplates.$inferSelect;
+export type MessageChannel = MessageTemplate["channel"];
+export type MessageTrigger = MessageTemplate["trigger"];
+
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   packages: many(packages),
   clients: many(clients),
   jobs: many(jobs),
+  messageTemplates: many(messageTemplates),
+}));
+
+export const messageTemplatesRelations = relations(messageTemplates, ({ one }) => ({
+  workspace: one(workspaces, {
+    fields: [messageTemplates.workspaceId],
+    references: [workspaces.id],
+  }),
 }));
 
 export const packagesRelations = relations(packages, ({ one, many }) => ({
