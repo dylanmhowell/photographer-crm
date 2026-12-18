@@ -6,6 +6,8 @@ export type AppEnv = {
   NEON_AUTH_JWKS_URL?: string;
   APP_URL: string;
   RESEND_API_KEY?: string;
+  /** Signing secret from Resend Webhooks (whsec_...) for /api/webhooks/resend */
+  RESEND_WEBHOOK_SECRET?: string;
   EMAIL_FROM?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
@@ -73,6 +75,7 @@ export function readEnv(
     NEON_AUTH_JWKS_URL: merged.NEON_AUTH_JWKS_URL,
     APP_URL: appUrl,
     RESEND_API_KEY: merged.RESEND_API_KEY,
+    RESEND_WEBHOOK_SECRET: merged.RESEND_WEBHOOK_SECRET,
     EMAIL_FROM: merged.EMAIL_FROM ?? "Simple CRM <onboarding@resend.dev>",
     TWILIO_ACCOUNT_SID: merged.TWILIO_ACCOUNT_SID,
     TWILIO_AUTH_TOKEN: merged.TWILIO_AUTH_TOKEN,
