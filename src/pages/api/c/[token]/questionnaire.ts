@@ -5,6 +5,10 @@ import { getJobByClientToken } from "../../../../lib/jobs";
 import { DEFAULT_QUESTIONNAIRE } from "../../../../lib/payments-schedule";
 import { getAppContext } from "../../../../lib/request";
 import { checkRateLimit, getClientIp } from "../../../../lib/security";
+import {
+  recordProposalEvent,
+  sanitizeUserAgent,
+} from "../../../../lib/tracking";
 
 const MAX_ANSWER_LENGTH = 2_000;
 
@@ -65,6 +69,18 @@ export const POST: APIRoute = async (context) => {
       updatedAt: new Date(),
     })
     .where(eq(jobs.id, job.id));
+
+  try {
+    await recordProposalEvent(db, {
+      workspaceId: job.workspaceId,
+      jobId: job.id,
+      type: "questionnaire_submitted",
+      ip,
+      userAgent: sanitizeUserAgent(context.request),
+    });
+  } catch (err) {
+    console.error("Failed to log questionnaire_submitted event", err);
+  }
 
   return context.redirect(`/c/${safeToken}?notice=questionnaire_submitted`);
 };

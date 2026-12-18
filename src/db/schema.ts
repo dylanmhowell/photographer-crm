@@ -1,6 +1,7 @@
 import { relations } from "drizzle-orm";
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -28,6 +29,21 @@ export type PackageAutomations = {
   /** Days before final due date to email a reminder */
   finalReminderDaysBeforeDue: number;
 };
+
+export type ProposalEventType =
+  | "proposal_viewed"
+  | "contract_viewed"
+  | "sign_fallback_opened"
+  | "signwell_started"
+  | "contract_signed"
+  | "paypal_started"
+  | "payment_completed"
+  | "questionnaire_submitted"
+  | "email_sent"
+  | "email_delivered"
+  | "email_opened"
+  | "email_clicked"
+  | "email_bounced";
 
 export const jobStatusEnum = pgEnum("job_status", [
   "lead",
@@ -151,6 +167,14 @@ export const jobs = pgTable(
     automations: jsonb("automations").$type<PackageAutomations>().notNull(),
     /** Public client portal token */
     clientToken: text("client_token").notNull(),
+    /** Client proposal engagement summary (excludes studio owner previews & bots) */
+    proposalFirstViewedAt: timestamp("proposal_first_viewed_at", {
+      withTimezone: true,
+    }),
+    proposalLastViewedAt: timestamp("proposal_last_viewed_at", {
+      withTimezone: true,
+    }),
+    proposalViewCount: integer("proposal_view_count").notNull().default(0),
     contractBody: text("contract_body"),
     clientSignedAt: timestamp("client_signed_at", { withTimezone: true }),
     clientSignatureName: text("client_signature_name"),
@@ -203,17 +227,62 @@ export const payments = pgTable("payments", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const emailLog = pgTable("email_log", {
-  id: text("id").primaryKey(),
-  workspaceId: text("workspace_id")
-    .notNull()
-    .references(() => workspaces.id, { onDelete: "cascade" }),
-  jobId: text("job_id").references(() => jobs.id, { onDelete: "set null" }),
-  kind: text("kind").notNull(),
-  toEmail: text("to_email").notNull(),
-  subject: text("subject").notNull(),
-  sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const emailLog = pgTable(
+  "email_log",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    jobId: text("job_id").references(() => jobs.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(),
+    toEmail: text("to_email").notNull(),
+    subject: text("subject").notNull(),
+    provider: text("provider").notNull().default("resend"),
+    /** Provider message id (e.g. Resend email_id) for matching webhook events */
+    providerMessageId: text("provider_message_id"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    firstOpenedAt: timestamp("first_opened_at", { withTimezone: true }),
+    lastOpenedAt: timestamp("last_opened_at", { withTimezone: true }),
+    openCount: integer("open_count").notNull().default(0),
+    firstClickedAt: timestamp("first_clicked_at", { withTimezone: true }),
+    lastClickedAt: timestamp("last_clicked_at", { withTimezone: true }),
+    clickCount: integer("click_count").notNull().default(0),
+    bouncedAt: timestamp("bounced_at", { withTimezone: true }),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("email_log_provider_message_id_idx").on(t.providerMessageId),
+    index("email_log_job_id_sent_at_idx").on(t.jobId, t.sentAt),
+  ],
+);
+
+export const proposalEvents = pgTable(
+  "proposal_events",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    emailLogId: text("email_log_id").references(() => emailLog.id, {
+      onDelete: "set null",
+    }),
+    type: text("type").$type<ProposalEventType>().notNull(),
+    /** Optional upstream event id (e.g. Resend svix-id) for idempotent webhook ingestion */
+    providerEventId: text("provider_event_id"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("proposal_events_job_id_created_at_idx").on(t.jobId, t.createdAt),
+    uniqueIndex("proposal_events_provider_event_id_idx").on(t.providerEventId),
+  ],
+);
 
 export const messageTemplates = pgTable(
   "message_templates",
@@ -257,6 +326,8 @@ export const workspacesRelations = relations(workspaces, ({ many }) => ({
   clients: many(clients),
   jobs: many(jobs),
   messageTemplates: many(messageTemplates),
+  emailLogs: many(emailLog),
+  proposalEvents: many(proposalEvents),
 }));
 
 export const messageTemplatesRelations = relations(messageTemplates, ({ one }) => ({
@@ -296,6 +367,8 @@ export const jobsRelations = relations(jobs, ({ one, many }) => ({
     references: [packages.id],
   }),
   payments: many(payments),
+  emailLogs: many(emailLog),
+  proposalEvents: many(proposalEvents),
 }));
 
 export const paymentsRelations = relations(payments, ({ one }) => ({
@@ -306,5 +379,32 @@ export const paymentsRelations = relations(payments, ({ one }) => ({
   workspace: one(workspaces, {
     fields: [payments.workspaceId],
     references: [workspaces.id],
+  }),
+}));
+
+export const emailLogRelations = relations(emailLog, ({ one, many }) => ({
+  workspace: one(workspaces, {
+    fields: [emailLog.workspaceId],
+    references: [workspaces.id],
+  }),
+  job: one(jobs, {
+    fields: [emailLog.jobId],
+    references: [jobs.id],
+  }),
+  proposalEvents: many(proposalEvents),
+}));
+
+export const proposalEventsRelations = relations(proposalEvents, ({ one }) => ({
+  workspace: one(workspaces, {
+    fields: [proposalEvents.workspaceId],
+    references: [workspaces.id],
+  }),
+  job: one(jobs, {
+    fields: [proposalEvents.jobId],
+    references: [jobs.id],
+  }),
+  emailLog: one(emailLog, {
+    fields: [proposalEvents.emailLogId],
+    references: [emailLog.id],
   }),
 }));

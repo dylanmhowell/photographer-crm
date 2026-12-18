@@ -34,6 +34,11 @@ export const NOTICE_MESSAGES = {
   signwell_received: "Thanks — your signature was received.",
   signwell_declined: "Contract signing was declined.",
   link_rotated: "Client portal link regenerated. Share the new link with your client.",
+  proposal_emailed: "Proposal email sent to the client.",
+  proposal_email_logged:
+    "Proposal email logged (RESEND_API_KEY is not set, so no real email was sent).",
+  proposal_email_failed:
+    "Unable to send proposal email. Check your Resend settings and try again.",
   rate_limited: "Too many requests. Please wait a moment and try again.",
   client_created: "Client saved.",
   client_updated: "Client details updated.",
