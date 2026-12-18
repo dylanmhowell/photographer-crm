@@ -9,6 +9,7 @@ import {
   type SignWellWebhookPayload,
   verifySignWellWebhook,
 } from "../../../lib/signwell";
+import { recordProposalEvent } from "../../../lib/tracking";
 
 function isRecipientSigned(doc: SignWellDocument, email: string): boolean {
   const recipient = doc.recipients?.find(
@@ -80,16 +81,29 @@ export const POST: APIRoute = async (context) => {
       normalizedDocStatus === "completed" || isRecipientSigned(doc, email);
 
     if (isClient && confirmedSigned && !job.clientSignedAt) {
+      const signerName = related.name || job.client?.name || "Client";
       await db
         .update(jobs)
         .set({
           clientSignedAt: now,
-          clientSignatureName: related.name || job.client?.name || "Client",
+          clientSignatureName: signerName,
           signwellStatus: doc.status,
           status: job.status === "lead" ? "proposal" : job.status,
           updatedAt: now,
         })
         .where(eq(jobs.id, job.id));
+
+      try {
+        await recordProposalEvent(db, {
+          workspaceId: job.workspaceId,
+          jobId: job.id,
+          type: "contract_signed",
+          metadata: { method: "signwell", signer: signerName },
+          createdAt: now,
+        });
+      } catch (err) {
+        console.error("Failed to log SignWell contract_signed event", err);
+      }
     } else if (isPhotographer && confirmedSigned && !job.photographerSignedAt) {
       const nextStatus =
         job.status === "proposal" || job.status === "lead"
@@ -125,12 +139,14 @@ export const POST: APIRoute = async (context) => {
           ? "proposal"
           : job.status;
 
+    const wasUnsignedByClient = !job.clientSignedAt;
+    const signerName = job.clientSignatureName ?? job.client?.name ?? "Client";
+
     await db
       .update(jobs)
       .set({
         clientSignedAt: job.clientSignedAt ?? now,
-        clientSignatureName:
-          job.clientSignatureName ?? job.client?.name ?? "Client",
+        clientSignatureName: signerName,
         ...(dualParty
           ? {
               photographerSignedAt: job.photographerSignedAt ?? now,
@@ -145,6 +161,20 @@ export const POST: APIRoute = async (context) => {
         updatedAt: now,
       })
       .where(eq(jobs.id, job.id));
+
+    if (wasUnsignedByClient) {
+      try {
+        await recordProposalEvent(db, {
+          workspaceId: job.workspaceId,
+          jobId: job.id,
+          type: "contract_signed",
+          metadata: { method: "signwell", signer: signerName },
+          createdAt: now,
+        });
+      } catch (err) {
+        console.error("Failed to log SignWell completed contract_signed event", err);
+      }
+    }
   } else if (
     eventType === "document_declined" &&
     normalizedDocStatus === "declined"

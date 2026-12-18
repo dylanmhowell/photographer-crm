@@ -10,6 +10,7 @@ import {
   getClientIp,
   sha256Hex,
 } from "../../../../lib/security";
+import { recordProposalEvent } from "../../../../lib/tracking";
 
 const signatureSchema = z.string().trim().min(1).max(120);
 
@@ -61,6 +62,19 @@ export const POST: APIRoute = async (context) => {
       updatedAt: new Date(),
     })
     .where(eq(jobs.id, job.id));
+
+  try {
+    await recordProposalEvent(db, {
+      workspaceId: job.workspaceId,
+      jobId: job.id,
+      type: "contract_signed",
+      metadata: { method: "typed", signer: parsed.data },
+      ip,
+      userAgent,
+    });
+  } catch (err) {
+    console.error("Failed to log contract_signed event", err);
+  }
 
   return context.redirect(`/c/${safeToken}?notice=contract_signed`);
 };

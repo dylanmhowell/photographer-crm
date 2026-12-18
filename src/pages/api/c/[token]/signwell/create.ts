@@ -16,6 +16,11 @@ import {
   recipientSigningUrl,
   SIGNWELL_ALLOWED_HOSTS,
 } from "../../../../../lib/signwell";
+import {
+  isWorkspaceOwnerRequest,
+  recordProposalEvent,
+  sanitizeUserAgent,
+} from "../../../../../lib/tracking";
 
 export const POST: APIRoute = async (context) => {
   const token = context.params.token!;
@@ -114,6 +119,26 @@ export const POST: APIRoute = async (context) => {
 
     if (!signingUrl || !isAllowedRedirectUrl(signingUrl, SIGNWELL_ALLOWED_HOSTS)) {
       return context.redirect(`/c/${safeToken}?notice=signwell_open_failed`);
+    }
+
+    try {
+      const isOwner = await isWorkspaceOwnerRequest(
+        context,
+        env,
+        job.workspace.ownerUserId,
+      );
+      if (!isOwner) {
+        await recordProposalEvent(db, {
+          workspaceId: job.workspaceId,
+          jobId: job.id,
+          type: "signwell_started",
+          metadata: { documentId },
+          ip,
+          userAgent: sanitizeUserAgent(context.request),
+        });
+      }
+    } catch (err) {
+      console.error("Failed to log signwell_started event", err);
     }
 
     return context.redirect(signingUrl);

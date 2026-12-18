@@ -13,6 +13,11 @@ import {
   getClientIp,
   isAllowedRedirectUrl,
 } from "../../../../../lib/security";
+import {
+  isWorkspaceOwnerRequest,
+  recordProposalEvent,
+  sanitizeUserAgent,
+} from "../../../../../lib/tracking";
 
 export const POST: APIRoute = async (context) => {
   const token = context.params.token!;
@@ -69,6 +74,29 @@ export const POST: APIRoute = async (context) => {
     if (!approve || !isAllowedRedirectUrl(approve, PAYPAL_ALLOWED_HOSTS)) {
       throw new Error("Invalid or missing PayPal approve link");
     }
+
+    try {
+      const isOwner = job.workspace
+        ? await isWorkspaceOwnerRequest(context, env, job.workspace.ownerUserId)
+        : false;
+      if (!isOwner) {
+        await recordProposalEvent(db, {
+          workspaceId: job.workspaceId,
+          jobId: job.id,
+          type: "paypal_started",
+          metadata: {
+            paymentId: payment.id,
+            paymentKind: payment.kind,
+            amountCents: payment.amountCents,
+          },
+          ip,
+          userAgent: sanitizeUserAgent(context.request),
+        });
+      }
+    } catch (err) {
+      console.error("Failed to log paypal_started event", err);
+    }
+
     return context.redirect(approve);
   } catch (error) {
     console.error("PayPal create-order failed", error);

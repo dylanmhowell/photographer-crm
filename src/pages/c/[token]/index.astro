@@ -28,6 +28,7 @@ import { getAppContext } from "../../../lib/request";
 import { sanitizePublicHttpsUrl } from "../../../lib/security";
 import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusLabel } from "../../../lib/status";
+import { isWorkspaceOwnerRequest } from "../../../lib/tracking";
 
 const { db, env } = await getAppContext(Astro);
 const token = Astro.params.token!;
@@ -39,6 +40,10 @@ if (!job || !job.workspace) {
 }
 
 const workspace = job.workspace;
+const isOwnerPreview =
+  Astro.url.searchParams.get("preview") === "1" ||
+  (await isWorkspaceOwnerRequest(Astro, env, workspace.ownerUserId));
+const trackUrl = isOwnerPreview ? undefined : `/api/c/${safeToken}/track`;
 const brand = resolveBrand(workspace);
 const studioName = workspace.businessName ?? workspace.name;
 const openPayment = nextOpenPayment(job.payments);
@@ -102,7 +107,14 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
     <title>{studioName} · {showGallery ? "Client Portal & Gallery" : "Proposal"}</title>
   </head>
   <body>
-    <div class="mx-auto max-w-2xl px-4 py-10">
+    <div class="mx-auto max-w-2xl px-4 py-10" data-track-url={trackUrl}>
+      {
+        isOwnerPreview && (
+          <p class="mb-6 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-xs text-[var(--color-ink-muted)]">
+            Studio preview — your visits and clicks here are not tracked.
+          </p>
+        )
+      }
       {
         brand.logoUrl ? (
           <img
@@ -486,7 +498,7 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
           </section>
         ) : (
           <>
-            <section id="contract" class="panel mt-4 space-y-4">
+            <section id="contract" class="panel mt-4 space-y-4" data-track-section="contract">
               <h2 class="text-lg font-semibold">Contract</h2>
               <div class="rounded-lg border border-[var(--color-line)] bg-white p-4">
                 <pre class="whitespace-pre-wrap font-sans text-sm leading-relaxed">{job.contractBody}</pre>
@@ -509,7 +521,7 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
                         Sign with SignWell
                       </button>
                     </form>
-                    <details class="text-sm text-[var(--color-ink-muted)]">
+                    <details class="text-sm text-[var(--color-ink-muted)]" data-track-toggle="sign_fallback_opened">
                       <summary class="cursor-pointer font-medium text-[var(--color-ink)]">
                         Or type your name instead
                       </summary>
@@ -614,6 +626,63 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
         )
       }
     </div>
+    <script>
+      const root = document.querySelector<HTMLElement>("[data-track-url]");
+      const trackUrl = root?.dataset.trackUrl;
+
+      if (trackUrl) {
+        const sent = new Set<string>();
+        const sendEvent = (event: string) => {
+          if (sent.has(event)) return;
+          sent.add(event);
+          fetch(trackUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ event }),
+            keepalive: true,
+            credentials: "same-origin",
+          }).catch(() => {});
+        };
+
+        const isPrerendering = () =>
+          Boolean((document as Document & { prerendering?: boolean }).prerendering);
+
+        if (isPrerendering()) {
+          document.addEventListener(
+            "prerenderingchange",
+            () => sendEvent("proposal_viewed"),
+            { once: true },
+          );
+        } else {
+          sendEvent("proposal_viewed");
+        }
+
+        const contractEl = document.querySelector<HTMLElement>(
+          '[data-track-section="contract"]',
+        );
+        if (contractEl && "IntersectionObserver" in window) {
+          const observer = new IntersectionObserver(
+            (entries) => {
+              if (entries.some((entry) => entry.isIntersecting)) {
+                sendEvent("contract_viewed");
+                observer.disconnect();
+              }
+            },
+            { threshold: 0.35 },
+          );
+          observer.observe(contractEl);
+        }
+
+        const fallbackToggle = document.querySelector<HTMLDetailsElement>(
+          '[data-track-toggle="sign_fallback_opened"]',
+        );
+        fallbackToggle?.addEventListener("toggle", () => {
+          if (fallbackToggle.open) {
+            sendEvent("sign_fallback_opened");
+          }
+        });
+      }
+    </script>
   </body>
 </html>
 

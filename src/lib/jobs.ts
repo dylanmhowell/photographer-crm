@@ -1,10 +1,12 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import type { Db } from "../db";
 import {
   clients,
+  emailLog,
   jobs,
   packages,
   payments,
+  proposalEvents,
   proposalTemplates,
   workspaces,
   type PackageAutomations,
@@ -371,6 +373,14 @@ export async function getJobForWorkspace(db: Db, workspaceId: string, jobId: str
       package: true,
       proposalTemplate: true,
       payments: true,
+      emailLogs: {
+        orderBy: [desc(emailLog.sentAt)],
+        limit: 20,
+      },
+      proposalEvents: {
+        orderBy: [desc(proposalEvents.createdAt)],
+        limit: 50,
+      },
     },
   });
 }

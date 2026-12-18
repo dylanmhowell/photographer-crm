@@ -95,6 +95,7 @@ in `.env.local` (for local development) or in your Cloudflare Workers environmen
 - **Security headers & CSRF** — `src/middleware.ts` enforces same-origin checks on state-changing requests and sets `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (prevents leaking `/c/<token>` client portal tokens to external image hosts, Google Fonts, PayPal, or SignWell), HSTS on HTTPS, and `Cache-Control: no-store` + `X-Robots-Tag: noindex, nofollow` on `/app/*`, `/c/*`, and `/api/*`.
 - **PayPal verification** — Capture strictly verifies the payment belongs to the job token, matches the server-stored `providerOrderId`, and confirms `COMPLETED` status, `USD` currency, and exact amount before marking paid.
 - **SignWell webhooks** — `/api/webhooks/signwell` **fails closed** (`503`) unless `SIGNWELL_WEBHOOK_ID` is set, verifies HMAC + 5-minute timestamp freshness, matches strictly on `signwellDocumentId`, and re-fetches the authoritative document state from SignWell's API before updating signature status.
+- **Resend webhooks** — `/api/webhooks/resend` **fails closed** (`503`) unless `RESEND_WEBHOOK_SECRET` is set, verifies Svix HMAC-SHA256 signatures + 5-minute timestamp freshness, matches strictly on stored `providerMessageId`, and deduplicates retries by `svix-id`.
 - **Client portal link rotation** — Use **Regenerate link** on any job page (`/app/jobs/<id>`) to immediately revoke an old client portal link and issue a fresh token.
 - **Edge rate limiting** — The app includes best-effort per-isolate rate limiting on auth and client-portal routes; for production Cloudflare deployments, also add Cloudflare WAF Rate Limiting rules on `/api/auth/*` and `/api/c/*` for global edge enforcement.
 
@@ -115,7 +116,9 @@ The client portal shows **Sign with SignWell**; after the client signs, the job 
 
 ## Email & SMS
 
-- **Resend** — set `RESEND_API_KEY` for questionnaire, final-payment, and gallery-delivery emails.
+- **Resend** — set `RESEND_API_KEY` for proposal emails (**Email proposal** on any job page) plus questionnaire, final-payment, and gallery-delivery emails.
+  - **Open & click tracking (optional):** In Resend → **Domains** → enable **Open Tracking** and **Click Tracking** on your verified domain, then add a webhook under **Webhooks** pointing at `https://YOUR_APP_URL/api/webhooks/resend` (subscribe to `email.delivered`, `email.opened`, `email.clicked`, `email.bounced`) and copy its signing secret (`whsec_...`) into `RESEND_WEBHOOK_SECRET`.
+- **Proposal tracking** — client visits and interactions on `/c/<token>` (page views, scrolling to the contract, clicking SignWell / PayPal / typed-name fallback, signing, paying, and submitting questionnaires) are tracked automatically and shown under **Proposal activity** on each job page. Studio owner previews and link-preview bots are excluded.
 - **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, automations and gallery delivery also text clients who have a phone on the job. Without Twilio, SMS is skipped (no error).
 
 ## Final image galleries (Pic-Time & other providers)
