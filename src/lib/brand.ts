@@ -1,4 +1,10 @@
 import { escapeHtml, sanitizePublicHttpsUrl } from "./security";
+import {
+  instagramProfileUrl,
+  normalizeInstagramHandle,
+  normalizeWebsiteUrl,
+  type WorkspaceStudioInfo,
+} from "./studio";
 
 /** Curated Google Fonts for studio branding (client portal + emails). */
 
@@ -180,15 +186,78 @@ export function brandCssVariables(brand: ResolvedBrand): string {
   `.trim();
 }
 
+function renderBrandedEmailFooterHtml(
+  studioInfo: WorkspaceStudioInfo | undefined,
+  accentColor: string,
+): string {
+  if (!studioInfo) return "";
+
+  const legalName = studioInfo.legalName?.trim() || "";
+  const photographerName = studioInfo.photographerName?.trim() || "";
+  const email = studioInfo.contactEmail?.trim() || "";
+  const phone = studioInfo.contactPhone?.trim() || "";
+  const website = normalizeWebsiteUrl(studioInfo.websiteUrl);
+  const instagram = normalizeInstagramHandle(studioInfo.instagramHandle);
+  const instagramUrl = instagramProfileUrl(instagram);
+  const address = studioInfo.studioAddress?.trim() || "";
+
+  const topLineParts = [legalName, photographerName].filter(Boolean);
+  const contactParts: string[] = [];
+  if (email) {
+    contactParts.push(
+      `<a href="mailto:${escapeAttr(email)}" style="color:${accentColor};text-decoration:none;">${escapeHtml(email)}</a>`,
+    );
+  }
+  if (phone) {
+    contactParts.push(escapeHtml(phone));
+  }
+  if (website) {
+    const label = website.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "");
+    contactParts.push(
+      `<a href="${escapeAttr(website)}" style="color:${accentColor};text-decoration:none;">${escapeHtml(label)}</a>`,
+    );
+  }
+  if (instagram) {
+    contactParts.push(
+      instagramUrl
+        ? `<a href="${escapeAttr(instagramUrl)}" style="color:${accentColor};text-decoration:none;">${escapeHtml(instagram)}</a>`
+        : escapeHtml(instagram),
+    );
+  }
+
+  if (!topLineParts.length && !contactParts.length && !address) {
+    return "";
+  }
+
+  const lines: string[] = [];
+  if (topLineParts.length) {
+    lines.push(
+      `<p style="margin:0 0 4px;font-weight:600;color:#44403c;">${escapeHtml(topLineParts.join(" · "))}</p>`,
+    );
+  }
+  if (contactParts.length) {
+    lines.push(`<p style="margin:0 0 4px;">${contactParts.join(" &middot; ")}</p>`);
+  }
+  if (address) {
+    lines.push(
+      `<p style="margin:0;">${escapeHtml(address).replace(/\r?\n/g, "<br />")}</p>`,
+    );
+  }
+
+  return `<div style="margin:28px 0 0;padding:16px 0 0;border-top:1px solid #e7e5e4;font-size:12px;color:#78716c;line-height:1.5;">${lines.join("\n")}</div>`;
+}
+
 export function wrapBrandedEmailHtml(opts: {
   brand: ResolvedBrand;
   studioName: string;
   bodyHtml: string;
+  studioInfo?: WorkspaceStudioInfo;
 }): string {
-  const { brand, studioName, bodyHtml } = opts;
+  const { brand, studioName, bodyHtml, studioInfo } = opts;
   const logo = brand.logoUrl
     ? `<img src="${escapeAttr(brand.logoUrl)}" alt="${escapeAttr(studioName)}" width="160" style="display:block;max-width:160px;height:auto;margin:0 0 16px;" />`
     : "";
+  const footerHtml = renderBrandedEmailFooterHtml(studioInfo, brand.accentColor);
 
   return `<!DOCTYPE html>
 <html>
@@ -197,6 +266,7 @@ export function wrapBrandedEmailHtml(opts: {
     ${logo}
     <p style="margin:0 0 20px;font-family:${brand.headingFont.family};font-size:20px;font-weight:600;color:${brand.accentColor};">${escapeHtml(studioName)}</p>
     ${bodyHtml}
+    ${footerHtml}
   </div>
 </body>
 </html>`;

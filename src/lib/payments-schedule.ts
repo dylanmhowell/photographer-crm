@@ -105,7 +105,7 @@ export const DEFAULT_EXTENDED_FAMILY_AUTOMATIONS: PackageAutomations = {
 
 export const DEFAULT_CONTRACT = `Photography Agreement
 
-This agreement is between {{businessName}} ("Photographer") and {{clientName}} ("Client") for photography services on {{eventDate}}.
+This agreement is between {{legalName}} ("Photographer") and {{clientName}} ("Client") for photography services on {{eventDate}}.
 
 Package: {{packageName}}
 Total: {{packageTotal}}
@@ -114,7 +114,8 @@ Payment terms: {{paymentTerms}}
 
 The Client agrees to the package and payment schedule above. A signed contract and required booking payment reserve the date.
 
-{{businessName}}
+{{legalName}}
+{{photographerName}}
 {{clientName}}
 `;
 

@@ -5,8 +5,10 @@
 
 export const NOTICE_MESSAGES = {
   saved: "Settings saved.",
+  studio_name_required: "Please enter a studio name.",
   invalid_timezone: "Please enter a valid IANA timezone (e.g. America/Denver).",
   invalid_logo_url: "Logo URL must be a valid public https:// URL.",
+  invalid_website_url: "Website URL must be a valid public website address (e.g. https://yourstudio.com).",
   invalid_settings: "Please check your settings and try again.",
   signature_required: "Please type your full name to sign.",
   contract_signed: "Contract signed.",

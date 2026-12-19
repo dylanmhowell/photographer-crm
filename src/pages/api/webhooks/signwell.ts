@@ -114,7 +114,10 @@ export const POST: APIRoute = async (context) => {
         .set({
           photographerSignedAt: now,
           photographerSignatureName:
-            related.name || job.workspace?.businessName || "Photographer",
+            related.name ||
+            job.workspace?.photographerName ||
+            job.workspace?.businessName ||
+            "Photographer",
           signwellStatus: doc.status,
           status: nextStatus,
           updatedAt: now,
@@ -152,6 +155,7 @@ export const POST: APIRoute = async (context) => {
               photographerSignedAt: job.photographerSignedAt ?? now,
               photographerSignatureName:
                 job.photographerSignatureName ??
+                job.workspace?.photographerName ??
                 job.workspace?.businessName ??
                 "Photographer",
             }

@@ -66,7 +66,7 @@ let initial: {
   subject: "",
   body:
     channelQuery === "sms"
-      ? "{{businessName}}: Looking forward to {{jobTitle}} on {{eventDate}}! Details: {{portalUrl}}"
+      ? "{{studioName}}: Looking forward to {{jobTitle}} on {{eventDate}}! Details: {{portalUrl}}"
       : "Hi {{clientFirstName}},\n\nWe're excited for {{jobTitle}} on {{eventDate}}!",
   ctaLabel: channelQuery === "sms" ? "" : "Open your client portal",
   enabled: true,
@@ -79,7 +79,7 @@ if (preset === "day_before_sms") {
     trigger: "before_event",
     offsetDays: 1,
     subject: "",
-    body: "{{businessName}}: Friendly reminder that we're all set for {{jobTitle}} tomorrow! Reply if you need anything. Portal: {{portalUrl}}",
+    body: "{{studioName}}: Friendly reminder that we're all set for {{jobTitle}} tomorrow! Reply if you need anything. Portal: {{portalUrl}}",
     ctaLabel: "",
     enabled: true,
   };
@@ -90,7 +90,7 @@ if (preset === "day_before_sms") {
     trigger: "after_event",
     offsetDays: 2,
     subject: "Thank you, {{clientFirstName}}! What happens next",
-    body: "Hi {{clientFirstName}},\n\nThank you so much for trusting {{businessName}} with {{jobTitle}}! It was wonderful working with you.\n\nWe're backing up and curating your images now and will share your sneak peeks soon.",
+    body: "Hi {{clientFirstName}},\n\nThank you so much for trusting {{studioName}} with {{jobTitle}}! It was wonderful working with you.\n\nWe're backing up and curating your images now and will share your sneak peeks soon.",
     ctaLabel: "View your client portal",
     enabled: true,
   };
@@ -129,7 +129,7 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 
   <TemplateEditorForm
     mode="create"
-    studioName={studioName}
+    studio={workspace}
     brand={brand}
     initial={initial}
     submitLabel="Create template"

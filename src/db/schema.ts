@@ -130,9 +130,22 @@ export const workspaces = pgTable("workspaces", {
   /** Neon Auth user id (neon_auth.user) */
   ownerUserId: text("owner_user_id").notNull(),
   timezone: text("timezone").notNull().default("America/Denver"),
+  /** Display studio name (e.g. "Dylan M Howell Photography") */
   businessName: text("business_name"),
+  /** Legal entity name for contracts (e.g. "Dylan M Howell Photography, LLC") */
+  legalName: text("legal_name"),
+  /** Lead photographer's name (used in templates and contract signatures) */
+  photographerName: text("photographer_name"),
   /** Studio contact email (SignWell counter-signer + client-facing contact) */
   contactEmail: text("contact_email"),
+  /** Studio contact phone number */
+  contactPhone: text("contact_phone"),
+  /** Studio public website URL */
+  websiteUrl: text("website_url"),
+  /** Studio mailing / business address */
+  studioAddress: text("studio_address"),
+  /** Studio Instagram handle (e.g. "@dylanmhowell") */
+  instagramHandle: text("instagram_handle"),
   /** Public URL to studio logo (client portal + emails) */
   brandLogoUrl: text("brand_logo_url"),
   /** Hex accent, e.g. #0f766e — buttons/links on client-facing surfaces */

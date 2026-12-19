@@ -20,20 +20,36 @@ import { resolveNotice } from "../../lib/notices";
 import { isValidTimeZone, sanitizePublicHttpsUrl } from "../../lib/security";
 import { isTwilioConfigured } from "../../lib/sms";
 import { isSignWellConfigured } from "../../lib/signwell";
+import {
+  CONTRACT_MERGE_FIELDS,
+  normalizeInstagramHandle,
+  normalizeWebsiteUrl,
+  resolveStudioName,
+} from "../../lib/studio";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { workspace, db, env } = auth;
-const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const noticeCode = Astro.url.searchParams.get("notice");
+const notice = resolveNotice(noticeCode);
+const isErrorNotice =
+  noticeCode != null &&
+  (noticeCode.startsWith("invalid_") || noticeCode.endsWith("_required"));
 
 const settingsSchema = z.object({
-  businessName: z.string().trim().max(120),
+  studioName: z.string().trim().max(120),
+  legalName: z.string().trim().max(160),
+  photographerName: z.string().trim().max(120),
   contactEmail: z.union([
     z.literal(""),
     z.string().trim().max(254).pipe(z.email()),
   ]),
+  contactPhone: z.string().trim().max(40),
+  websiteUrl: z.string().trim().max(2048),
+  studioAddress: z.string().trim().max(500),
+  instagramHandle: z.string().trim().max(120),
   timezone: z.string().trim().min(1).max(100),
   defaultContractBody: z.string().max(50_000),
   brandLogoUrl: z.string().trim().max(2048),
@@ -47,8 +63,14 @@ const settingsSchema = z.object({
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const parsed = settingsSchema.safeParse({
-    businessName: String(form.get("businessName") ?? ""),
+    studioName: String(form.get("studioName") ?? form.get("businessName") ?? ""),
+    legalName: String(form.get("legalName") ?? ""),
+    photographerName: String(form.get("photographerName") ?? ""),
     contactEmail: String(form.get("contactEmail") ?? ""),
+    contactPhone: String(form.get("contactPhone") ?? ""),
+    websiteUrl: String(form.get("websiteUrl") ?? ""),
+    studioAddress: String(form.get("studioAddress") ?? ""),
+    instagramHandle: String(form.get("instagramHandle") ?? ""),
     timezone: String(form.get("timezone") ?? "America/Denver"),
     defaultContractBody: String(form.get("defaultContractBody") ?? ""),
     brandLogoUrl: String(form.get("brandLogoUrl") ?? ""),
@@ -64,6 +86,9 @@ if (Astro.request.method === "POST") {
   }
 
   const data = parsed.data;
+  if (!data.studioName) {
+    return Astro.redirect("/app/settings?notice=studio_name_required");
+  }
   if (!isValidTimeZone(data.timezone)) {
     return Astro.redirect("/app/settings?notice=invalid_timezone");
   }
@@ -76,6 +101,15 @@ if (Astro.request.method === "POST") {
     }
   }
 
+  let validatedWebsiteUrl: string | null = null;
+  if (data.websiteUrl) {
+    validatedWebsiteUrl = normalizeWebsiteUrl(data.websiteUrl);
+    if (!validatedWebsiteUrl) {
+      return Astro.redirect("/app/settings?notice=invalid_website_url");
+    }
+  }
+
+  const instagramHandle = normalizeInstagramHandle(data.instagramHandle);
   const brandAccentColor = normalizeHexColor(data.brandAccentColor);
   const brandBackgroundColor = normalizeHexColor(data.brandBackgroundColor);
   const headingOk = HEADING_FONTS.some((f) => f.id === data.brandHeadingFont);
@@ -87,8 +121,15 @@ if (Astro.request.method === "POST") {
   await db
     .update(workspaces)
     .set({
-      businessName: data.businessName || null,
+      name: data.studioName,
+      businessName: data.studioName,
+      legalName: data.legalName || null,
+      photographerName: data.photographerName || null,
       contactEmail: data.contactEmail || null,
+      contactPhone: data.contactPhone || null,
+      websiteUrl: validatedWebsiteUrl,
+      studioAddress: data.studioAddress || null,
+      instagramHandle,
       timezone: data.timezone,
       defaultContractBody: data.defaultContractBody,
       defaultGalleryProvider,
@@ -105,6 +146,7 @@ if (Astro.request.method === "POST") {
 }
 
 const brand = resolveBrand(workspace);
+const studioName = resolveStudioName(workspace);
 
 const integrations = [
   {
@@ -138,12 +180,12 @@ const selectedDefaultGalleryProvider =
   normalizeGalleryProviderId(workspace.defaultGalleryProvider) ?? "";
 ---
 
-<AppLayout title="Settings" workspaceName={workspace.businessName ?? workspace.name}>
+<AppLayout title="Settings" workspaceName={studioName}>
   <link slot="head" href={googleFontsHref(brand)} rel="stylesheet" />
   <div class="mb-6">
     <h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
     <p class="mt-1 text-[var(--color-ink-muted)]">
-      Studio details, client-facing brand, automated message templates, and the default contract.
+      Studio profile, contact info, client-facing brand, automated message templates, and the default contract.
       Integrations are configured via environment variables (see <code>.env.example</code>).
     </p>
   </div>
@@ -152,7 +194,16 @@ const selectedDefaultGalleryProvider =
 
   {
     notice && (
-      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+      <p
+        class:list={[
+          "mb-4 rounded-lg px-3 py-2 text-sm",
+          isErrorNotice
+            ? "bg-amber-50 text-amber-900"
+            : "bg-teal-50 text-teal-900",
+        ]}
+      >
+        {notice}
+      </p>
     )
   }
 
@@ -186,34 +237,137 @@ const selectedDefaultGalleryProvider =
   <form class="grid max-w-2xl gap-6" method="POST">
     <section class="panel grid gap-5">
       <div>
-        <h2 class="text-lg font-semibold">Studio</h2>
+        <h2 class="text-lg font-semibold">Studio profile</h2>
         <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
-          Shown in the app and used as the fallback name on client-facing pages.
+          Used across the app, client portal, branded emails, contracts, and message template merge fields.
         </p>
       </div>
       <div class="field">
-        <label for="businessName">Business name</label>
+        <label for="studioName">Studio name</label>
         <input
-          id="businessName"
-          name="businessName"
-          value={workspace.businessName ?? ""}
-        />
-      </div>
-      <div class="field">
-        <label for="contactEmail">Contact email</label>
-        <input
-          id="contactEmail"
-          name="contactEmail"
-          type="email"
-          value={workspace.contactEmail ?? ""}
+          id="studioName"
+          name="studioName"
+          required
+          maxlength="120"
+          placeholder="e.g. Dylan M Howell Photography"
+          value={studioName}
         />
         <p class="text-xs text-[var(--color-ink-muted)]">
-          Used as the photographer counter-signer on SignWell contracts.
+          Your public brand name. Available in contracts and messages as <code>{"{{studioName}}"}</code>.
         </p>
       </div>
-      <div class="field">
-        <label for="timezone">Timezone</label>
-        <input id="timezone" name="timezone" value={workspace.timezone} />
+      <div class="grid gap-5 sm:grid-cols-2">
+        <div class="field">
+          <label for="legalName">Legal business name</label>
+          <input
+            id="legalName"
+            name="legalName"
+            maxlength="160"
+            placeholder="e.g. Dylan M Howell Photography, LLC"
+            value={workspace.legalName ?? ""}
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Used for <code>{"{{legalName}}"}</code> in contracts (falls back to studio name if blank).
+          </p>
+        </div>
+        <div class="field">
+          <label for="photographerName">Photographer name</label>
+          <input
+            id="photographerName"
+            name="photographerName"
+            maxlength="120"
+            placeholder="e.g. Dylan Howell"
+            value={workspace.photographerName ?? ""}
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Used for <code>{"{{photographerName}}"}</code> and default contract counter-signatures.
+          </p>
+        </div>
+      </div>
+
+      <div class="border-t border-[var(--color-line)] pt-5">
+        <h3 class="text-sm font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+          Contact &amp; location
+        </h3>
+        <div class="mt-4 grid gap-5">
+          <div class="grid gap-5 sm:grid-cols-2">
+            <div class="field">
+              <label for="contactEmail">Studio email</label>
+              <input
+                id="contactEmail"
+                name="contactEmail"
+                type="email"
+                placeholder="hello@yourstudio.com"
+                value={workspace.contactEmail ?? ""}
+              />
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Shown to clients (<code>{"{{studioEmail}}"}</code>) and used as the SignWell counter-signer.
+              </p>
+            </div>
+            <div class="field">
+              <label for="contactPhone">Studio phone</label>
+              <input
+                id="contactPhone"
+                name="contactPhone"
+                type="tel"
+                maxlength="40"
+                placeholder="(555) 123-4567"
+                value={workspace.contactPhone ?? ""}
+              />
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Available as <code>{"{{studioPhone}}"}</code>.
+              </p>
+            </div>
+          </div>
+          <div class="grid gap-5 sm:grid-cols-2">
+            <div class="field">
+              <label for="websiteUrl">Website URL</label>
+              <input
+                id="websiteUrl"
+                name="websiteUrl"
+                type="text"
+                inputmode="url"
+                maxlength="2048"
+                placeholder="https://yourstudio.com"
+                value={workspace.websiteUrl ?? ""}
+              />
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Available as <code>{"{{studioWebsite}}"}</code>.
+              </p>
+            </div>
+            <div class="field">
+              <label for="instagramHandle">Instagram</label>
+              <input
+                id="instagramHandle"
+                name="instagramHandle"
+                maxlength="120"
+                placeholder="@yourstudio"
+                value={workspace.instagramHandle ?? ""}
+              />
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Available as <code>{"{{studioInstagram}}"}</code>.
+              </p>
+            </div>
+          </div>
+          <div class="field">
+            <label for="studioAddress">Studio address</label>
+            <textarea
+              id="studioAddress"
+              name="studioAddress"
+              rows="2"
+              maxlength="500"
+              placeholder={"123 Main St\nDenver, CO 80202"}
+              >{workspace.studioAddress ?? ""}</textarea
+            >
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              Mailing or business address for contracts, emails, and portal footers (<code>{"{{studioAddress}}"}</code>).
+            </p>
+          </div>
+          <div class="field">
+            <label for="timezone">Timezone</label>
+            <input id="timezone" name="timezone" value={workspace.timezone} />
+          </div>
+        </div>
       </div>
     </section>
 
@@ -400,7 +554,7 @@ const selectedDefaultGalleryProvider =
           class="mt-1 text-2xl font-semibold tracking-tight"
           style={`font-family:${brand.headingFont.family};color:#1c1917;`}
         >
-          {workspace.businessName ?? workspace.name}
+          {studioName}
         </p>
         <p class="mt-1 text-sm" style={`font-family:${brand.bodyFont.family};color:#57534e;`}>
           Client portal buttons and links will use your accent color.
@@ -426,10 +580,31 @@ const selectedDefaultGalleryProvider =
         <textarea id="defaultContractBody" name="defaultContractBody" rows="14"
           >{workspace.defaultContractBody ?? ""}</textarea
         >
-        <p class="text-xs text-[var(--color-ink-muted)]">
-          Merge fields: {"{{businessName}}"}, {"{{clientName}}"}, {"{{eventDate}}"}, {"{{packageName}}"},
-          {"{{selectedAddons}}"}, {"{{packageTotal}}"}, {"{{paymentTerms}}"}
-        </p>
+        <div class="mt-2 rounded-xl border border-[var(--color-line)] bg-white/80 p-3">
+          <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+            Insert merge field
+          </p>
+          <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+            Click a variable to insert it at your cursor. Legacy <code>{"{{businessName}}"}</code> also continues to work as an alias for <code>{"{{studioName}}"}</code>.
+          </p>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            {
+              CONTRACT_MERGE_FIELDS.map((field) => (
+                <button
+                  type="button"
+                  data-contract-token={field.token}
+                  title={`${field.label} — e.g. ${field.example}`}
+                  class="cursor-pointer rounded-md border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2 py-1 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                >
+                  {field.label}{" "}
+                  <span class="font-mono text-[11px] text-[var(--color-ink-muted)]">
+                    {field.token}
+                  </span>
+                </button>
+              ))
+            }
+          </div>
+        </div>
       </div>
     </section>
 
@@ -459,4 +634,22 @@ const selectedDefaultGalleryProvider =
 
   syncColorInputs("brandAccentColor", "brandAccentColorPicker");
   syncColorInputs("brandBackgroundColor", "brandBackgroundColorPicker");
+
+  const contractTextarea = document.getElementById(
+    "defaultContractBody",
+  ) as HTMLTextAreaElement | null;
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-contract-token]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const token = btn.dataset.contractToken || "";
+        if (!contractTextarea || !token) return;
+        const start = contractTextarea.selectionStart ?? contractTextarea.value.length;
+        const end = contractTextarea.selectionEnd ?? contractTextarea.value.length;
+        contractTextarea.value = `${contractTextarea.value.slice(0, start)}${token}${contractTextarea.value.slice(end)}`;
+        const caret = start + token.length;
+        contractTextarea.focus();
+        contractTextarea.setSelectionRange(caret, caret);
+      });
+    });
 </script>

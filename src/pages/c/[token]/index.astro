@@ -28,6 +28,12 @@ import { getAppContext } from "../../../lib/request";
 import { sanitizePublicHttpsUrl } from "../../../lib/security";
 import { isSignWellConfigured } from "../../../lib/signwell";
 import { statusLabel } from "../../../lib/status";
+import {
+  instagramProfileUrl,
+  normalizeInstagramHandle,
+  normalizeWebsiteUrl,
+  resolveStudioName,
+} from "../../../lib/studio";
 import { isWorkspaceOwnerRequest } from "../../../lib/tracking";
 
 const { db, env } = await getAppContext(Astro);
@@ -45,7 +51,27 @@ const isOwnerPreview =
   (await isWorkspaceOwnerRequest(Astro, env, workspace.ownerUserId));
 const trackUrl = isOwnerPreview ? undefined : `/api/c/${safeToken}/track`;
 const brand = resolveBrand(workspace);
-const studioName = workspace.businessName ?? workspace.name;
+const studioName = resolveStudioName(workspace);
+const studioLegalName = workspace.legalName?.trim() || null;
+const studioPhotographerName = workspace.photographerName?.trim() || null;
+const studioEmail = workspace.contactEmail?.trim() || null;
+const studioPhone = workspace.contactPhone?.trim() || null;
+const studioWebsite = normalizeWebsiteUrl(workspace.websiteUrl);
+const studioWebsiteLabel = studioWebsite
+  ? studioWebsite.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "")
+  : null;
+const studioInstagram = normalizeInstagramHandle(workspace.instagramHandle);
+const studioInstagramUrl = instagramProfileUrl(studioInstagram);
+const studioAddress = workspace.studioAddress?.trim() || null;
+const showStudioFooter = Boolean(
+  studioLegalName ||
+    studioPhotographerName ||
+    studioEmail ||
+    studioPhone ||
+    studioWebsite ||
+    studioInstagram ||
+    studioAddress,
+);
 const openPayment = nextOpenPayment(job.payments);
 const isCancelled = job.status === "cancelled";
 const questionnaire =
@@ -623,6 +649,63 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
               </form>
             )}
           </section>
+        )
+      }
+
+      {
+        showStudioFooter && (
+          <footer class="mt-10 border-t border-[var(--color-line)] pt-6 text-center text-xs text-[var(--color-ink-muted)] space-y-1.5">
+            <p class="font-semibold text-[var(--color-ink)]">
+              {studioLegalName ?? studioName}
+              {studioPhotographerName ? ` · ${studioPhotographerName}` : ""}
+            </p>
+            {(studioEmail || studioPhone || studioWebsite || studioInstagram) && (
+              <p class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+                {studioEmail && (
+                  <a
+                    class="text-[var(--color-accent)] hover:underline"
+                    href={`mailto:${studioEmail}`}
+                  >
+                    {studioEmail}
+                  </a>
+                )}
+                {studioPhone && (
+                  <a
+                    class="text-[var(--color-accent)] hover:underline"
+                    href={`tel:${studioPhone.replace(/[^\d+]/g, "")}`}
+                  >
+                    {studioPhone}
+                  </a>
+                )}
+                {studioWebsite && (
+                  <a
+                    class="text-[var(--color-accent)] hover:underline"
+                    href={studioWebsite}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {studioWebsiteLabel}
+                  </a>
+                )}
+                {studioInstagram &&
+                  (studioInstagramUrl ? (
+                    <a
+                      class="text-[var(--color-accent)] hover:underline"
+                      href={studioInstagramUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {studioInstagram}
+                    </a>
+                  ) : (
+                    <span>{studioInstagram}</span>
+                  ))}
+              </p>
+            )}
+            {studioAddress && (
+              <p class="whitespace-pre-line">{studioAddress}</p>
+            )}
+          </footer>
         )
       }
     </div>

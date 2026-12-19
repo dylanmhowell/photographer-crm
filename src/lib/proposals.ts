@@ -17,6 +17,7 @@ import {
   DEFAULT_WEDDING_AUTOMATIONS,
   DEFAULT_WEDDING_SCHEDULE,
 } from "./payments-schedule";
+import { buildStudioMergeVars, type WorkspaceStudioInfo } from "./studio";
 
 const optionSchema = z.object({
   id: z.string().trim().min(1).max(64),
@@ -406,7 +407,7 @@ export function describePaymentTerms(schedule: PaymentSchedule): string {
 
 export function renderProposalContract(params: {
   template: string;
-  businessName: string;
+  studio: WorkspaceStudioInfo;
   clientName: string;
   eventDate: Date;
   timezone: string;
@@ -426,7 +427,7 @@ export function renderProposalContract(params: {
       : params.packageName;
 
   const vars: Record<string, string> = {
-    businessName: params.businessName,
+    ...buildStudioMergeVars(params.studio),
     clientName: params.clientName,
     eventDate: params.eventDate.toLocaleDateString("en-US", {
       weekday: "long",

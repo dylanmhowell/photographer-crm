@@ -10,6 +10,7 @@ import type { AppEnv } from "./env";
 import { balanceDueCents } from "./payments-schedule";
 import { escapeHtml, sanitizePublicHttpsUrl } from "./security";
 import { sendSms } from "./sms";
+import type { WorkspaceStudioInfo } from "./studio";
 import {
   buildJobTemplateVars,
   listWorkspaceTemplates,
@@ -358,12 +359,11 @@ export async function sendGalleryReadyNotifications(
   db: Db,
   env: AppEnv,
   opts: {
-    workspace: WorkspaceBrandFields & {
-      id: string;
-      name: string;
-      businessName: string | null;
-      timezone: string;
-    };
+    workspace: WorkspaceBrandFields &
+      WorkspaceStudioInfo & {
+        id: string;
+        timezone: string;
+      };
     job: {
       id: string;
       title: string;
@@ -404,7 +404,7 @@ export async function sendGalleryReadyNotifications(
   const providerMeta = getGalleryProvider(job.galleryProvider);
 
   const vars = buildJobTemplateVars({
-    studioName,
+    studio: workspace,
     timezone: workspace.timezone,
     clientName: job.client.name,
     jobTitle: job.title,
@@ -495,6 +495,7 @@ export async function sendGalleryReadyNotifications(
     const html = wrapBrandedEmailHtml({
       brand,
       studioName,
+      studioInfo: workspace,
       bodyHtml: `${coverHtml}${paragraphs.join("\n")}${detailsBoxHtml}\n${ctaHtml}`,
     });
 

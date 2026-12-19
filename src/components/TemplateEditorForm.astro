@@ -2,6 +2,12 @@
 import type { MessageChannel, MessageTrigger } from "../db/schema";
 import type { ResolvedBrand } from "../lib/brand";
 import {
+  normalizeInstagramHandle,
+  normalizeWebsiteUrl,
+  resolveStudioName,
+  type WorkspaceStudioInfo,
+} from "../lib/studio";
+import {
   TEMPLATE_MERGE_FIELDS,
   TRIGGER_OPTIONS,
   buildSampleTemplateVars,
@@ -12,7 +18,7 @@ import {
 
 type Props = {
   mode: "create" | "edit";
-  studioName: string;
+  studio: WorkspaceStudioInfo;
   brand: ResolvedBrand;
   isSystem?: boolean;
   initial: {
@@ -30,14 +36,38 @@ type Props = {
 
 const {
   mode,
-  studioName,
+  studio,
   brand,
   isSystem = false,
   initial,
   submitLabel,
 } = Astro.props;
 
-const sampleVars = buildSampleTemplateVars(studioName);
+const studioName = resolveStudioName(studio);
+const sampleVars = buildSampleTemplateVars(studio);
+const previewFooterHeader = [
+  studio.legalName?.trim(),
+  studio.photographerName?.trim(),
+]
+  .filter(Boolean)
+  .join(" · ");
+const previewWebsite = normalizeWebsiteUrl(studio.websiteUrl);
+const previewWebsiteLabel = previewWebsite
+  ? previewWebsite.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "")
+  : null;
+const previewInstagram = normalizeInstagramHandle(studio.instagramHandle);
+const previewFooterContact = [
+  studio.contactEmail?.trim(),
+  studio.contactPhone?.trim(),
+  previewWebsiteLabel,
+  previewInstagram,
+]
+  .filter(Boolean)
+  .join(" · ");
+const previewFooterAddress = studio.studioAddress?.trim() || "";
+const showPreviewFooter = Boolean(
+  previewFooterHeader || previewFooterContact || previewFooterAddress,
+);
 const initialSubjectPreview = renderEmailSubject(
   initial.subject || initial.name || "Message subject",
   sampleVars,
@@ -197,7 +227,7 @@ const triggerMetaMap = Object.fromEntries(
         rows={initial.channel === "sms" ? 5 : 9}
         required
         placeholder={initial.channel === "sms"
-          ? "{{businessName}}: Reminder for {{jobTitle}} on {{eventDate}}. Details: {{portalUrl}}"
+          ? "{{studioName}}: Reminder for {{jobTitle}} on {{eventDate}}. Details: {{portalUrl}}"
           : "Hi {{clientFirstName}},\n\nWrite your message here..."}
       >{initial.body}</textarea>
       <p id="tpl-body-hint" class="text-xs text-[var(--color-ink-muted)]">
@@ -353,6 +383,19 @@ const triggerMetaMap = Object.fromEntries(
             {initialCtaRendered}
           </span>
         </div>
+        {
+          showPreviewFooter && (
+            <div class="mt-6 border-t border-black/10 pt-3 text-[11px] leading-relaxed text-[#78716c]">
+              {previewFooterHeader && (
+                <p class="font-semibold text-[#44403c]">{previewFooterHeader}</p>
+              )}
+              {previewFooterContact && <p>{previewFooterContact}</p>}
+              {previewFooterAddress && (
+                <p class="whitespace-pre-line">{previewFooterAddress}</p>
+              )}
+            </div>
+          )
+        }
       </div>
     </div>
 

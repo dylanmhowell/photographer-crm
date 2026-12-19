@@ -5,6 +5,7 @@ import type {
   ProposalAddonOption,
   ProposalPackageOption,
 } from "../db/schema";
+import { CONTRACT_MERGE_FIELDS } from "../lib/studio";
 
 type Props = {
   action: string;
@@ -384,9 +385,31 @@ const finalDueDaysBefore =
         maxlength="50000"
         placeholder="Leave blank to use your default studio contract..."
       >{initial.contractBody ?? ""}</textarea>
-      <p class="text-xs text-[var(--color-ink-muted)]">
-        Merge fields: {"{{businessName}}"}, {"{{clientName}}"}, {"{{eventDate}}"}, {"{{packageName}}"}, {"{{selectedAddons}}"}, {"{{packageTotal}}"}, {"{{paymentTerms}}"}
-      </p>
+      <div class="mt-2 rounded-xl border border-[var(--color-line)] bg-white/80 p-3">
+        <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+          Insert merge field
+        </p>
+        <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+          Click a variable to insert it at your cursor. Legacy <code>{"{{businessName}}"}</code> also continues to work as an alias for <code>{"{{studioName}}"}</code>.
+        </p>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          {
+            CONTRACT_MERGE_FIELDS.map((field) => (
+              <button
+                type="button"
+                data-proposal-contract-token={field.token}
+                title={`${field.label} — e.g. ${field.example}`}
+                class="cursor-pointer rounded-md border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2 py-1 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+              >
+                {field.label}{" "}
+                <span class="font-mono text-[11px] text-[var(--color-ink-muted)]">
+                  {field.token}
+                </span>
+              </button>
+            ))
+          }
+        </div>
+      </div>
     </div>
   </section>
 
@@ -547,4 +570,26 @@ const finalDueDaysBefore =
   retainerType?.addEventListener("change", syncRetainerType);
   syncPaymentFields();
   syncRetainerType();
+
+  const proposalContractTextarea = document.getElementById(
+    "contractBody",
+  ) as HTMLTextAreaElement | null;
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-proposal-contract-token]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const token = btn.dataset.proposalContractToken || "";
+        if (!proposalContractTextarea || !token) return;
+        const start =
+          proposalContractTextarea.selectionStart ??
+          proposalContractTextarea.value.length;
+        const end =
+          proposalContractTextarea.selectionEnd ??
+          proposalContractTextarea.value.length;
+        proposalContractTextarea.value = `${proposalContractTextarea.value.slice(0, start)}${token}${proposalContractTextarea.value.slice(end)}`;
+        const caret = start + token.length;
+        proposalContractTextarea.focus();
+        proposalContractTextarea.setSelectionRange(caret, caret);
+      });
+    });
 </script>

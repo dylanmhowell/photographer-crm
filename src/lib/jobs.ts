@@ -21,6 +21,7 @@ import {
   describePaymentTerms,
   renderProposalContract,
 } from "./proposals";
+import { buildStudioMergeVars } from "./studio";
 import { renderContractTemplate } from "./workspace";
 
 export type CreateJobInput = {
@@ -135,7 +136,7 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
     pkg.contractBody || workspace.defaultContractBody || "Photography Agreement";
 
   const contractBody = renderContractTemplate(contractTemplate, {
-    businessName: workspace.businessName || workspace.name,
+    ...buildStudioMergeVars(workspace),
     clientName: input.clientName,
     eventDate: input.eventDate.toLocaleDateString("en-US", {
       weekday: "long",
@@ -318,7 +319,7 @@ export async function applyProposalSelection(
 
   const contractBody = renderProposalContract({
     template: contractTemplate,
-    businessName: job.workspace.businessName || job.workspace.name,
+    studio: job.workspace,
     clientName: job.client.name,
     eventDate: job.eventDate,
     timezone: job.workspace.timezone,
