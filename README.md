@@ -90,6 +90,22 @@ in `.env.local` (for local development) or in your Cloudflare Workers environmen
 
 > **Important before enabling `ALLOW_SIGNUP=true`:** Integrations (`RESEND_API_KEY`, `TWILIO_*`, `PAYPAL_*`, `SIGNWELL_API_KEY`) are currently configured via global environment variables and shared across workspaces. Only enable multi-studio sign-up for trusted studios, or wait until per-workspace encrypted credentials are implemented.
 
+### Sharing a live demo workspace (one-click demo login)
+
+If you want friends or evaluators to try a pre-populated dashboard without opening public sign-ups (and without exposing your real studio workspace), set a dedicated demo login in `.env.local` or Cloudflare Workers environment variables:
+
+```env
+DEMO_EMAIL=demo@example.com
+DEMO_PASSWORD=choose-a-strong-password-8-plus-chars
+# Optional studio name override (defaults to "Cedar & Light Photography")
+DEMO_STUDIO_NAME="Cedar & Light Photography"
+```
+
+- `/login` displays a **"Try the live demo"** card with a one-click **Open demo dashboard** button (`POST /api/auth/demo-login`). The demo password stays strictly server-side and is never exposed in HTML.
+- On the first click, the server automatically bootstraps the dedicated demo account, provisions its own isolated workspace (while keeping public `/signup` closed), and seeds sample clients, booked weddings/portraits, an interactive wedding proposal, income history, and a delivered gallery.
+- To disable demo access later without removing the secrets, set `DEMO_LOGIN_ENABLED=false` (or remove `DEMO_EMAIL` / `DEMO_PASSWORD`).
+- **Always use a dedicated demo email**, never your real studio owner email. Keep `PAYPAL_MODE=sandbox` and `SIGNWELL_TEST_MODE=true` while demo login is enabled.
+
 ### Built-in security protections & deployment recommendations
 
 - **Security headers & CSRF** — `src/middleware.ts` enforces same-origin checks (`Origin`, `Sec-Fetch-Site`, and `Referer`) on state-changing requests and sets `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` (prevents leaking `/c/<token>` client portal tokens to external image hosts, Google Fonts, PayPal, or SignWell while preserving same-origin form `Origin` headers), HSTS on HTTPS, and `Cache-Control: no-store` + `X-Robots-Tag: noindex, nofollow` on `/app/*`, `/c/*`, and `/api/*`.

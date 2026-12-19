@@ -8,6 +8,9 @@ type Props = {
 
 const { title = "Simple CRM", workspaceName } = Astro.props;
 const path = Astro.url.pathname;
+const isDemoSession = Boolean(
+  (Astro.locals as { isDemoSession?: boolean }).isDemoSession,
+);
 
 const links = [
   { href: "/app", label: "Dashboard" },
@@ -38,6 +41,15 @@ const links = [
   </head>
   <body>
     <div class="mx-auto flex min-h-screen max-w-6xl flex-col px-4 pb-10 pt-5 sm:px-6">
+      {
+        isDemoSession && (
+          <div class="mb-4 rounded-xl border border-amber-300/70 bg-amber-50/90 px-3.5 py-2 text-xs text-amber-950">
+            <strong class="font-semibold">Shared demo workspace</strong> — feel free to explore,
+            create jobs, and preview client portals. Sample client emails use{" "}
+            <code>@example.com</code>.
+          </div>
+        )
+      }
       <header class="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <a href="/app" class="font-display text-2xl font-semibold tracking-tight"
