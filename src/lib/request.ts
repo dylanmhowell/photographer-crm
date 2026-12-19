@@ -1,6 +1,9 @@
 import type { APIContext, AstroGlobal } from "astro";
+import { eq } from "drizzle-orm";
 import { createDb, getDatabaseUrl } from "../db";
+import { workspaces } from "../db/schema";
 import { getNeonSessionUser } from "./auth";
+import { seedDemoWorkspaceData } from "./demo";
 import { isDemoUserEmail, readEnv, type AppEnv } from "./env";
 import { ensureWorkspaceForUser } from "./workspace";
 
@@ -35,16 +38,28 @@ export async function requirePhotographer(ctx: Ctx) {
     return { ...app, user: null, workspace: null, session: null } as const;
   }
 
-  const workspace = await ensureWorkspaceForUser(app.db, user, app.env);
+  let workspace = await ensureWorkspaceForUser(app.db, user, app.env);
   if (!workspace) {
     return { ...app, user, workspace: null, session: { user } } as const;
   }
 
-  if ("locals" in ctx && ctx.locals && typeof ctx.locals === "object") {
-    (ctx.locals as { isDemoSession?: boolean }).isDemoSession = isDemoUserEmail(
-      user.email,
-      app.env,
+  const isDemo = isDemoUserEmail(user.email, app.env);
+  if (isDemo) {
+    const updated = await seedDemoWorkspaceData(
+      app.db,
+      workspace.id,
+      app.env.DEMO_STUDIO_NAME,
     );
+    if (updated) {
+      workspace =
+        (await app.db.query.workspaces.findFirst({
+          where: eq(workspaces.id, workspace.id),
+        })) ?? workspace;
+    }
+  }
+
+  if ("locals" in ctx && ctx.locals && typeof ctx.locals === "object") {
+    (ctx.locals as { isDemoSession?: boolean }).isDemoSession = isDemo;
   }
 
   return {

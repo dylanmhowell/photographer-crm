@@ -41,12 +41,25 @@ export async function isSignupOpen(
   return !existing;
 }
 
+export function defaultStudioName(userName: string): string {
+  const trimmed = userName.trim();
+  if (!trimmed) return "My Photography Studio";
+  if (/\bphotography\b/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed} Photography`;
+}
+
 export async function ensureWorkspaceForUser(
   db: Db,
   user: { id: string; name: string; email?: string },
   env?: Pick<
     AppEnv,
-    "ALLOW_SIGNUP" | "DEMO_LOGIN_ENABLED" | "DEMO_EMAIL" | "DEMO_PASSWORD"
+    | "ALLOW_SIGNUP"
+    | "DEMO_LOGIN_ENABLED"
+    | "DEMO_EMAIL"
+    | "DEMO_PASSWORD"
+    | "DEMO_STUDIO_NAME"
   >,
 ) {
   const existing = await db.query.workspaces.findFirst({
@@ -72,7 +85,16 @@ export async function ensureWorkspaceForUser(
     return null;
   }
 
-  const baseSlug = slugify(user.name) || "studio";
+  const studioName =
+    (allowDemoProvision && env?.DEMO_STUDIO_NAME?.trim()) ||
+    defaultStudioName(user.name);
+  const photographerName =
+    allowDemoProvision &&
+    user.name.trim().toLowerCase() === studioName.toLowerCase()
+      ? null
+      : user.name.trim() || null;
+
+  const baseSlug = slugify(studioName) || "studio";
   const slug = `${baseSlug}-${createId().slice(0, 6)}`;
   const workspaceId = createId();
 
@@ -80,11 +102,11 @@ export async function ensureWorkspaceForUser(
     .insert(workspaces)
     .values({
       id: workspaceId,
-      name: `${user.name} Photography`,
+      name: studioName,
       slug,
       ownerUserId: user.id,
-      businessName: `${user.name} Photography`,
-      photographerName: user.name,
+      businessName: studioName,
+      photographerName,
       contactEmail: user.email || null,
       defaultContractBody: DEFAULT_CONTRACT,
     })

@@ -40,20 +40,25 @@ export const POST: APIRoute = async (context) => {
 
   try {
     await withNeonAuthContext(context, env, async (auth) => {
-      const result = await auth.signUp.email({ name, email, password });
-      if ((result as { error?: { message?: string } }).error) {
-        throw new Error(
-          (result as { error?: { message?: string } }).error?.message ||
-            "Could not create account",
-        );
+      const result = (await auth.signUp.email({ name, email, password })) as {
+        data?: { user?: { id: string; name?: string | null; email?: string | null } | null } | null;
+        error?: { message?: string } | null;
+      };
+      if (result.error) {
+        throw new Error(result.error.message || "Could not create account");
       }
 
-      const session = await auth.getSession();
-      const user = (
-        session as {
-          data?: { user?: { id: string; name: string; email: string } };
-        }
-      )?.data?.user;
+      let user = result.data?.user;
+      if (!user?.id) {
+        const session = await auth.getSession();
+        user = (
+          session as {
+            data?: {
+              user?: { id: string; name?: string | null; email?: string | null } | null;
+            } | null;
+          }
+        )?.data?.user;
+      }
 
       if (user?.id) {
         const workspace = await ensureWorkspaceForUser(
