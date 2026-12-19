@@ -90,7 +90,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
         );
         if (qTemplates.length > 0) {
           const vars = buildJobTemplateVars({
-            studioName: studio,
+            studio: job.workspace,
             timezone: job.workspace.timezone,
             clientName: job.client.name,
             jobTitle: job.title,
@@ -119,6 +119,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
                 html: renderBrandedTemplateEmail({
                   brand,
                   studioName: studio,
+                  studioInfo: job.workspace,
                   bodyTemplate: tpl.body,
                   ctaLabel: tpl.ctaLabel,
                   portalUrl,
@@ -173,7 +174,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
         );
         if (rTemplates.length > 0) {
           const vars = buildJobTemplateVars({
-            studioName: studio,
+            studio: job.workspace,
             timezone: job.workspace.timezone,
             clientName: job.client.name,
             jobTitle: job.title,
@@ -203,6 +204,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
                 html: renderBrandedTemplateEmail({
                   brand,
                   studioName: studio,
+                  studioInfo: job.workspace,
                   bodyTemplate: tpl.body,
                   ctaLabel: tpl.ctaLabel,
                   portalUrl,
@@ -253,7 +255,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
 
     if (customTimedTemplates.length > 0) {
       const vars = buildJobTemplateVars({
-        studioName: studio,
+        studio: job.workspace,
         timezone: job.workspace.timezone,
         clientName: job.client.name,
         jobTitle: job.title,
@@ -307,6 +309,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
             html: renderBrandedTemplateEmail({
               brand,
               studioName: studio,
+              studioInfo: job.workspace,
               bodyTemplate: tpl.body,
               ctaLabel: tpl.ctaLabel,
               portalUrl,

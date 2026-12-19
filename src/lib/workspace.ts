@@ -80,10 +80,11 @@ export async function ensureWorkspaceForUser(
     .insert(workspaces)
     .values({
       id: workspaceId,
-      name: `${user.name}'s Studio`,
+      name: `${user.name} Photography`,
       slug,
       ownerUserId: user.id,
       businessName: `${user.name} Photography`,
+      photographerName: user.name,
       contactEmail: user.email || null,
       defaultContractBody: DEFAULT_CONTRACT,
     })

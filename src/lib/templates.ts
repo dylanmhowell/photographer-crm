@@ -16,11 +16,24 @@ import { createId } from "./id";
 import { formatCents } from "./money";
 import { balanceDueCents } from "./payments-schedule";
 import { escapeHtml } from "./security";
+import {
+  buildStudioMergeVars,
+  resolveStudioName,
+  type WorkspaceStudioInfo,
+} from "./studio";
 
 export type TemplateVarKey =
   | "clientName"
   | "clientFirstName"
+  | "studioName"
   | "businessName"
+  | "legalName"
+  | "photographerName"
+  | "studioEmail"
+  | "studioPhone"
+  | "studioWebsite"
+  | "studioAddress"
+  | "studioInstagram"
   | "jobTitle"
   | "packageName"
   | "eventDate"
@@ -59,10 +72,52 @@ export const TEMPLATE_MERGE_FIELDS: readonly MergeFieldMeta[] = [
     example: "Alex",
   },
   {
-    key: "businessName",
-    token: "{{businessName}}",
+    key: "studioName",
+    token: "{{studioName}}",
     label: "Studio name",
-    example: "Simple Studio",
+    example: "Dylan M Howell Photography",
+  },
+  {
+    key: "legalName",
+    token: "{{legalName}}",
+    label: "Legal name",
+    example: "Dylan M Howell Photography, LLC",
+  },
+  {
+    key: "photographerName",
+    token: "{{photographerName}}",
+    label: "Photographer name",
+    example: "Dylan Howell",
+  },
+  {
+    key: "studioEmail",
+    token: "{{studioEmail}}",
+    label: "Studio email",
+    example: "hello@yourstudio.com",
+  },
+  {
+    key: "studioPhone",
+    token: "{{studioPhone}}",
+    label: "Studio phone",
+    example: "(555) 123-4567",
+  },
+  {
+    key: "studioWebsite",
+    token: "{{studioWebsite}}",
+    label: "Studio website",
+    example: "https://yourstudio.com",
+  },
+  {
+    key: "studioAddress",
+    token: "{{studioAddress}}",
+    label: "Studio address",
+    example: "123 Main St, Denver, CO 80202",
+  },
+  {
+    key: "studioInstagram",
+    token: "{{studioInstagram}}",
+    label: "Instagram",
+    example: "@yourstudio",
   },
   {
     key: "jobTitle",
@@ -150,11 +205,28 @@ export const TEMPLATE_MERGE_FIELDS: readonly MergeFieldMeta[] = [
   },
 ] as const;
 
-export function buildSampleTemplateVars(studioName: string): TemplateVars {
+export function buildSampleTemplateVars(
+  studio: WorkspaceStudioInfo | string,
+): TemplateVars {
+  const studioVars =
+    typeof studio === "string"
+      ? buildStudioMergeVars({ name: studio, businessName: studio })
+      : buildStudioMergeVars(studio);
+
   return {
     clientName: "Alex Rivera",
     clientFirstName: "Alex",
-    businessName: studioName,
+    studioName: studioVars.studioName,
+    businessName: studioVars.businessName,
+    legalName: studioVars.legalName,
+    photographerName:
+      (typeof studio !== "string" && studio.photographerName?.trim()) ||
+      "Jordan Taylor",
+    studioEmail: studioVars.studioEmail || "hello@yourstudio.com",
+    studioPhone: studioVars.studioPhone || "(555) 123-4567",
+    studioWebsite: studioVars.studioWebsite || "https://yourstudio.com",
+    studioAddress: studioVars.studioAddress || "123 Main St, Denver, CO 80202",
+    studioInstagram: studioVars.studioInstagram || "@yourstudio",
     jobTitle: "Wedding Photography — Alex Rivera",
     packageName: "Wedding Photography",
     eventDate: "Saturday, October 17, 2026",
@@ -247,7 +319,7 @@ export const SYSTEM_TEMPLATE_DEFAULTS: readonly SystemTemplateDefault[] = [
     trigger: "questionnaire",
     offsetDays: null,
     subject: null,
-    body: "{{businessName}}: Please fill out your questionnaire for {{jobTitle}}: {{portalUrl}}",
+    body: "{{studioName}}: Please fill out your questionnaire for {{jobTitle}}: {{portalUrl}}",
     ctaLabel: null,
   },
   {
@@ -267,7 +339,7 @@ export const SYSTEM_TEMPLATE_DEFAULTS: readonly SystemTemplateDefault[] = [
     trigger: "final_payment_reminder",
     offsetDays: null,
     subject: null,
-    body: "{{businessName}}: Final payment of {{paymentAmount}} is due {{paymentDueDate}}. Pay here: {{portalUrl}}",
+    body: "{{studioName}}: Final payment of {{paymentAmount}} is due {{paymentDueDate}}. Pay here: {{portalUrl}}",
     ctaLabel: null,
   },
   {
@@ -287,7 +359,7 @@ export const SYSTEM_TEMPLATE_DEFAULTS: readonly SystemTemplateDefault[] = [
     trigger: "gallery_ready",
     offsetDays: null,
     subject: null,
-    body: "{{businessName}}: Your final gallery for {{jobTitle}} is ready! View it here: {{portalUrl}}",
+    body: "{{studioName}}: Your final gallery for {{jobTitle}} is ready! View it here: {{portalUrl}}",
     ctaLabel: null,
   },
 ] as const;
@@ -390,6 +462,7 @@ export function renderEmailSubject(
 export function renderBrandedTemplateEmail(opts: {
   brand: ResolvedBrand;
   studioName: string;
+  studioInfo?: WorkspaceStudioInfo;
   bodyTemplate: string;
   ctaLabel?: string | null;
   portalUrl?: string;
@@ -416,12 +489,13 @@ export function renderBrandedTemplateEmail(opts: {
   return wrapBrandedEmailHtml({
     brand: opts.brand,
     studioName: opts.studioName,
+    studioInfo: opts.studioInfo,
     bodyHtml: `${paragraphs.join("\n")}${ctaHtml ? `\n${ctaHtml}` : ""}`,
   });
 }
 
 export function buildJobTemplateVars(opts: {
-  studioName: string;
+  studio: WorkspaceStudioInfo;
   timezone: string;
   clientName: string;
   jobTitle: string;
@@ -441,6 +515,7 @@ export function buildJobTemplateVars(opts: {
   } | null;
 }): TemplateVars {
   const firstName = opts.clientName.trim().split(/\s+/)[0] || opts.clientName;
+  const studioVars = buildStudioMergeVars(opts.studio);
   const targetPayment =
     opts.focusPayment ??
     opts.payments.find((p) => p.kind === "final" && p.status !== "completed") ??
@@ -471,7 +546,8 @@ export function buildJobTemplateVars(opts: {
   return {
     clientName: opts.clientName,
     clientFirstName: firstName,
-    businessName: opts.studioName,
+    ...studioVars,
+    studioName: resolveStudioName(opts.studio),
     jobTitle: opts.jobTitle,
     packageName: opts.packageName ?? "",
     eventDate: formatDate(opts.eventDate, true),

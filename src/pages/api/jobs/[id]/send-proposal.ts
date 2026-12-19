@@ -55,6 +55,7 @@ export const POST: APIRoute = async (context) => {
   const html = wrapBrandedEmailHtml({
     brand,
     studioName,
+    studioInfo: workspace,
     bodyHtml: `<p style="margin:0 0 12px;">Hi ${escapeHtml(job.client.name)},</p>
 <p style="margin:0 0 12px;">Your proposal for <strong>${escapeHtml(job.title)}</strong> (${escapeHtml(eventDateLabel)}) is ready to review, sign, and book.</p>
 ${brandedPortalLink(portalUrl, "View your proposal", brand.accentColor)}

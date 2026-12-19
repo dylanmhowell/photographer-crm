@@ -86,7 +86,7 @@ export const POST: APIRoute = async (context) => {
       const photographer = photographerEmail
         ? {
             email: photographerEmail,
-            name: studioName,
+            name: job.workspace.photographerName?.trim() || studioName,
           }
         : null;
 
