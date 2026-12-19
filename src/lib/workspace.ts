@@ -1,7 +1,11 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db";
 import { packages, workspaces } from "../db/schema";
-import { type AppEnv, isMultiStudioSignupEnabled } from "./env";
+import {
+  type AppEnv,
+  isDemoUserEmail,
+  isMultiStudioSignupEnabled,
+} from "./env";
 import { createId } from "./id";
 import {
   DEFAULT_CONTRACT,
@@ -40,7 +44,10 @@ export async function isSignupOpen(
 export async function ensureWorkspaceForUser(
   db: Db,
   user: { id: string; name: string; email?: string },
-  env?: Pick<AppEnv, "ALLOW_SIGNUP">,
+  env?: Pick<
+    AppEnv,
+    "ALLOW_SIGNUP" | "DEMO_LOGIN_ENABLED" | "DEMO_EMAIL" | "DEMO_PASSWORD"
+  >,
 ) {
   const existing = await db.query.workspaces.findFirst({
     where: eq(workspaces.ownerUserId, user.id),
@@ -58,8 +65,10 @@ export async function ensureWorkspaceForUser(
     return existing;
   }
 
-  // Single-owner mode: refuse to provision a second studio workspace once one exists.
-  if (env && !(await isSignupOpen(db, env))) {
+  // Single-owner mode: refuse to provision a second studio workspace once one exists,
+  // except for the explicitly configured demo account when demo login is enabled.
+  const allowDemoProvision = Boolean(env && isDemoUserEmail(user.email, env));
+  if (env && !allowDemoProvision && !(await isSignupOpen(db, env))) {
     return null;
   }
 

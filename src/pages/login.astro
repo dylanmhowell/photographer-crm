@@ -1,11 +1,13 @@
 ---
 import PublicLayout from "../layouts/PublicLayout.astro";
+import { isDemoLoginEnabled } from "../lib/env";
 import { resolveError } from "../lib/notices";
 import { isSignupOpen } from "../lib/workspace";
 
 let signedIn = false;
 let configError = false;
 let signupOpen = false;
+let demoEnabled = false;
 
 try {
   const { requirePhotographer } = await import("../lib/request");
@@ -14,6 +16,7 @@ try {
     return Astro.redirect("/app");
   }
   signupOpen = await isSignupOpen(db, env);
+  demoEnabled = isDemoLoginEnabled(env);
   signedIn = false;
 } catch (error) {
   console.error("Login page configuration check failed", error);
@@ -46,6 +49,33 @@ const error = resolveError(Astro.url.searchParams.get("error"));
       )
     }
 
+    {
+      demoEnabled && !configError && (
+        <div class="mt-6 rounded-xl border border-teal-700/20 bg-teal-50/70 p-4">
+          <p class="text-sm font-semibold text-teal-950">Try the live demo</p>
+          <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+            Jump straight into a pre-populated studio dashboard with sample weddings, portraits,
+            proposals, and client portals — no account required.
+          </p>
+          <form class="mt-3" method="POST" action="/api/auth/demo-login">
+            <button class="btn btn-primary w-full" type="submit">
+              Open demo dashboard
+            </button>
+          </form>
+        </div>
+      )
+    }
+
+    {
+      demoEnabled && !configError && (
+        <div class="mt-6 flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+          <span class="h-px flex-1 bg-[var(--color-line)]" />
+          <span>or studio owner sign in</span>
+          <span class="h-px flex-1 bg-[var(--color-line)]" />
+        </div>
+      )
+    }
+
     <form class="mt-6 grid gap-4" method="POST" action="/api/auth/sign-in">
       <div class="field">
         <label for="email">Email</label>
@@ -61,7 +91,11 @@ const error = resolveError(Astro.url.searchParams.get("error"));
           autocomplete="current-password"
         />
       </div>
-      <button class="btn btn-primary" type="submit" disabled={configError || signedIn}>
+      <button
+        class:list={["btn", demoEnabled && !configError ? "btn-secondary" : "btn-primary"]}
+        type="submit"
+        disabled={configError || signedIn}
+      >
         Sign in
       </button>
     </form>

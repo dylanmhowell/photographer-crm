@@ -1,7 +1,7 @@
 import type { APIContext, AstroGlobal } from "astro";
 import { createDb, getDatabaseUrl } from "../db";
 import { getNeonSessionUser } from "./auth";
-import { readEnv, type AppEnv } from "./env";
+import { isDemoUserEmail, readEnv, type AppEnv } from "./env";
 import { ensureWorkspaceForUser } from "./workspace";
 
 type Ctx = APIContext | AstroGlobal;
@@ -38,6 +38,13 @@ export async function requirePhotographer(ctx: Ctx) {
   const workspace = await ensureWorkspaceForUser(app.db, user, app.env);
   if (!workspace) {
     return { ...app, user, workspace: null, session: { user } } as const;
+  }
+
+  if ("locals" in ctx && ctx.locals && typeof ctx.locals === "object") {
+    (ctx.locals as { isDemoSession?: boolean }).isDemoSession = isDemoUserEmail(
+      user.email,
+      app.env,
+    );
   }
 
   return {

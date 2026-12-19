@@ -30,11 +30,40 @@ export type AppEnv = {
    * Default (unset / "false"): single-owner mode — sign-up locks once the first workspace exists.
    */
   ALLOW_SIGNUP?: string;
+  /**
+   * Optional shared demo login on /login.
+   * Enabled when DEMO_EMAIL and DEMO_PASSWORD (8+ chars) are set, unless DEMO_LOGIN_ENABLED is "false"/"0".
+   * Always use a dedicated demo email — never your real studio owner account.
+   */
+  DEMO_LOGIN_ENABLED?: string;
+  DEMO_EMAIL?: string;
+  DEMO_PASSWORD?: string;
+  DEMO_STUDIO_NAME?: string;
 };
 
 export function isMultiStudioSignupEnabled(env: Pick<AppEnv, "ALLOW_SIGNUP">): boolean {
   const raw = env.ALLOW_SIGNUP?.trim().toLowerCase();
   return raw === "true" || raw === "1";
+}
+
+export function isDemoLoginEnabled(
+  env: Pick<AppEnv, "DEMO_LOGIN_ENABLED" | "DEMO_EMAIL" | "DEMO_PASSWORD">,
+): boolean {
+  const toggle = env.DEMO_LOGIN_ENABLED?.trim().toLowerCase();
+  if (toggle === "false" || toggle === "0") {
+    return false;
+  }
+  const email = env.DEMO_EMAIL?.trim();
+  const password = env.DEMO_PASSWORD;
+  return Boolean(email && email.includes("@") && password && password.length >= 8);
+}
+
+export function isDemoUserEmail(
+  email: string | null | undefined,
+  env: Pick<AppEnv, "DEMO_LOGIN_ENABLED" | "DEMO_EMAIL" | "DEMO_PASSWORD">,
+): boolean {
+  if (!email || !isDemoLoginEnabled(env)) return false;
+  return email.trim().toLowerCase() === env.DEMO_EMAIL!.trim().toLowerCase();
 }
 
 function processEnv(): Record<string, string | undefined> {
@@ -91,5 +120,9 @@ export function readEnv(
     CRON_SECRET: merged.CRON_SECRET,
     GALLERY_WEBHOOK_SECRET: merged.GALLERY_WEBHOOK_SECRET,
     ALLOW_SIGNUP: merged.ALLOW_SIGNUP,
+    DEMO_LOGIN_ENABLED: merged.DEMO_LOGIN_ENABLED,
+    DEMO_EMAIL: merged.DEMO_EMAIL,
+    DEMO_PASSWORD: merged.DEMO_PASSWORD,
+    DEMO_STUDIO_NAME: merged.DEMO_STUDIO_NAME,
   };
 }

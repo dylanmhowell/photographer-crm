@@ -109,6 +109,9 @@ export const ERROR_MESSAGES = {
     "Could not save proposal template. Please try again.",
   unauthorized_workspace:
     "This account does not have access to this studio instance.",
+  demo_disabled: "Demo login is not enabled on this instance.",
+  demo_login_failed:
+    "Could not sign in to the demo workspace. Please check DEMO_EMAIL and DEMO_PASSWORD.",
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_MESSAGES;
