@@ -13,10 +13,30 @@ type AstroLike = Pick<APIContext, "request" | "cookies" | "url"> | AstroGlobal;
 
 const authContext = new AsyncLocalStorage<RequestContext>();
 
+function parseRequestCookies(cookieHeader: string): Map<string, string> {
+  const cookies = new Map<string, string>();
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(";")) {
+    const eqIndex = part.indexOf("=");
+    if (eqIndex === -1) continue;
+    const name = part.slice(0, eqIndex).trim();
+    const value = part.slice(eqIndex + 1).trim();
+    if (name) cookies.set(name, value);
+  }
+  return cookies;
+}
+
 function createAstroRequestContext(astro: AstroLike, appUrl: string): RequestContext {
   const trustedOrigin = new URL(appUrl).origin;
+  // Track cookies mutated via setCookie during this request so subsequent calls
+  // within the same withNeonAuthContext block (e.g. signIn -> getSession / signOut)
+  // immediately see newly minted or cleared session cookies.
+  const cookieMap = parseRequestCookies(astro.request.headers.get("cookie") ?? "");
   return {
-    getCookies: () => astro.request.headers.get("cookie") ?? "",
+    getCookies: () =>
+      Array.from(cookieMap.entries())
+        .map(([name, value]) => `${name}=${value}`)
+        .join("; "),
     setCookie: (name, value, options: CookieOptions) => {
       astro.cookies.set(name, value, {
         path: options.path,
@@ -27,6 +47,15 @@ function createAstroRequestContext(astro: AstroLike, appUrl: string): RequestCon
         secure: options.secure,
         sameSite: options.sameSite,
       });
+      const isDeletion =
+        value === "" ||
+        options.maxAge === 0 ||
+        (options.expires !== undefined && options.expires.getTime() <= Date.now());
+      if (isDeletion) {
+        cookieMap.delete(name);
+      } else {
+        cookieMap.set(name, encodeURIComponent(value));
+      }
     },
     getHeader: (name) => astro.request.headers.get(name),
     getOrigin: () => {

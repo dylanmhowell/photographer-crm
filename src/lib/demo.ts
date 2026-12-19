@@ -17,8 +17,20 @@ import { seedDefaultProposalTemplates } from "./proposals";
 import { ensureDefaultMessageTemplates } from "./templates";
 import { seedDefaultPackages } from "./workspace";
 
-const DEFAULT_DEMO_STUDIO_NAME = "Cedar & Light Photography";
-const DEFAULT_DEMO_PHOTOGRAPHER = "Jordan Avery";
+export const DEFAULT_DEMO_STUDIO_NAME = "Cedar & Light Photography";
+export const DEFAULT_DEMO_PHOTOGRAPHER = "Jordan Avery";
+
+function hasDuplicatedPhotographySuffix(
+  value: string | null | undefined,
+  studioName: string,
+): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  return (
+    trimmed.toLowerCase() === `${studioName} photography`.toLowerCase() ||
+    /\bphotography\s+photography$/i.test(trimmed)
+  );
+}
 
 function utcNoonOffset(daysFromToday: number): Date {
   const now = new Date();
@@ -31,15 +43,20 @@ function utcNoonOffset(daysFromToday: number): Date {
 /**
  * Idempotently populates a fresh demo workspace with realistic sample clients,
  * jobs, payments, proposal activity, questionnaire responses, and a delivered gallery.
+ * Also repairs demo workspaces that were provisioned with a duplicated
+ * `"… Photography Photography"` name before seeding ran.
  *
- * Returns `true` if sample data was seeded, or `false` if the workspace already has data.
+ * Returns `true` if sample data or the studio profile was updated, or `false` if already ready.
  */
 export async function seedDemoWorkspaceData(
   db: Db,
   workspaceId: string,
   studioNameOverride?: string,
 ): Promise<boolean> {
-  const [existingClient, existingJob] = await Promise.all([
+  const [workspace, existingClient, existingJob] = await Promise.all([
+    db.query.workspaces.findFirst({
+      where: eq(workspaces.id, workspaceId),
+    }),
     db.query.clients.findFirst({
       where: eq(clients.workspaceId, workspaceId),
       columns: { id: true },
@@ -50,30 +67,60 @@ export async function seedDemoWorkspaceData(
     }),
   ]);
 
-  if (existingClient || existingJob) {
-    return false;
-  }
-
-  const workspace = await db.query.workspaces.findFirst({
-    where: eq(workspaces.id, workspaceId),
-  });
   if (!workspace) return false;
 
   const studioName = studioNameOverride?.trim() || DEFAULT_DEMO_STUDIO_NAME;
+  const isUncustomized =
+    !workspace.brandAccentColor && !workspace.defaultGalleryProvider;
+  const hasDuplicatedName =
+    hasDuplicatedPhotographySuffix(workspace.name, studioName) ||
+    hasDuplicatedPhotographySuffix(workspace.businessName, studioName);
+  const photographerNeedsDefault =
+    !workspace.photographerName ||
+    workspace.photographerName.trim().toLowerCase() === studioName.toLowerCase() ||
+    hasDuplicatedPhotographySuffix(workspace.photographerName, studioName);
 
-  // Polish default studio profile only if it hasn't been customized yet.
-  if (!workspace.brandAccentColor && !workspace.defaultGalleryProvider) {
+  let profileUpdated = false;
+
+  if (isUncustomized) {
     await db
       .update(workspaces)
       .set({
         name: studioName,
         businessName: studioName,
+        legalName: workspace.legalName || `${studioName}, LLC`,
+        photographerName: photographerNeedsDefault
+          ? DEFAULT_DEMO_PHOTOGRAPHER
+          : workspace.photographerName,
         contactEmail: workspace.contactEmail || "hello@cedarandlight.example",
+        contactPhone: workspace.contactPhone || "(303) 555-0194",
+        websiteUrl: workspace.websiteUrl || "https://cedarandlight.example",
+        studioAddress:
+          workspace.studioAddress || "1420 Blake St, Suite 210\nDenver, CO 80202",
+        instagramHandle: workspace.instagramHandle || "@cedarandlightphoto",
         brandAccentColor: "#0f766e",
         defaultGalleryProvider: "pic-time",
         updatedAt: new Date(),
       })
       .where(eq(workspaces.id, workspaceId));
+    profileUpdated = true;
+  } else if (hasDuplicatedName) {
+    await db
+      .update(workspaces)
+      .set({
+        name: studioName,
+        businessName: studioName,
+        ...(photographerNeedsDefault
+          ? { photographerName: DEFAULT_DEMO_PHOTOGRAPHER }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(workspaces.id, workspaceId));
+    profileUpdated = true;
+  }
+
+  if (existingClient || existingJob) {
+    return profileUpdated;
   }
 
   await seedDefaultPackages(db, workspaceId);
@@ -170,7 +217,7 @@ export async function seedDemoWorkspaceData(
     jobId: brooksWedding.jobId,
     kind: "proposal",
     toEmail: "maya.brooks@example.com",
-    subject: "Your wedding proposal from Cedar & Light Photography",
+    subject: `Your wedding proposal from ${studioName}`,
     provider: "resend",
     deliveredAt: addDays(now, -22),
     firstOpenedAt: addDays(now, -21),
@@ -264,7 +311,7 @@ export async function seedDemoWorkspaceData(
       jobId: riveraProposal.jobId,
       kind: "proposal",
       toEmail: "elena.rivera@example.com",
-      subject: "Your wedding proposal from Cedar & Light Photography",
+      subject: `Your wedding proposal from ${studioName}`,
       provider: "resend",
       deliveredAt: addDays(now, -3),
       firstOpenedAt: addDays(now, -2),

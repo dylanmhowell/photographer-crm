@@ -1,14 +1,18 @@
 import type { APIRoute } from "astro";
 import { withNeonAuthContext } from "../../../lib/auth";
-import { seedDemoWorkspaceData } from "../../../lib/demo";
+import {
+  DEFAULT_DEMO_STUDIO_NAME,
+  seedDemoWorkspaceData,
+} from "../../../lib/demo";
 import { isDemoLoginEnabled } from "../../../lib/env";
 import { getAppContext } from "../../../lib/request";
 import { checkRateLimit, getClientIp } from "../../../lib/security";
 import { ensureWorkspaceForUser } from "../../../lib/workspace";
 
-type AuthResultLike = { error?: { message?: string } };
-type SessionResultLike = {
-  data?: { user?: { id: string; name?: string | null; email?: string | null } };
+type AuthUserLike = { id: string; name?: string | null; email?: string | null };
+type AuthResultLike = {
+  data?: { user?: AuthUserLike | null } | null;
+  error?: { message?: string } | null;
 };
 
 export const POST: APIRoute = async (context) => {
@@ -25,7 +29,7 @@ export const POST: APIRoute = async (context) => {
 
   const email = env.DEMO_EMAIL!.trim();
   const password = env.DEMO_PASSWORD!;
-  const studioName = env.DEMO_STUDIO_NAME?.trim() || "Cedar & Light Photography";
+  const studioName = env.DEMO_STUDIO_NAME?.trim() || DEFAULT_DEMO_STUDIO_NAME;
 
   try {
     await withNeonAuthContext(context, env, async (auth) => {
@@ -33,6 +37,9 @@ export const POST: APIRoute = async (context) => {
         email,
         password,
       })) as AuthResultLike;
+
+      let authUser: AuthUserLike | null | undefined = signInResult?.data?.user;
+      let signedUp = false;
 
       if (signInResult?.error) {
         // Auto-bootstrap the dedicated demo user on first visit while public signup stays closed.
@@ -49,10 +56,12 @@ export const POST: APIRoute = async (context) => {
               "Demo sign-in failed",
           );
         }
+        authUser = signUpResult?.data?.user;
+        signedUp = true;
       }
 
-      let session = (await auth.getSession()) as SessionResultLike;
-      let user = session?.data?.user;
+      let session = (await auth.getSession()) as AuthResultLike;
+      let user = session?.data?.user ?? (!signedUp ? authUser : undefined);
 
       if (!user?.id) {
         const retry = (await auth.signIn.email({
@@ -62,8 +71,8 @@ export const POST: APIRoute = async (context) => {
         if (retry?.error) {
           throw new Error(retry.error.message || "Demo session could not be created");
         }
-        session = (await auth.getSession()) as SessionResultLike;
-        user = session?.data?.user;
+        session = (await auth.getSession()) as AuthResultLike;
+        user = session?.data?.user ?? retry?.data?.user ?? authUser;
       }
 
       if (!user?.id) {
