@@ -8,6 +8,15 @@ astro dev --background
 
 Manage the background server with `astro dev stop`, `astro dev status`, and `astro dev logs`.
 
+## Deployment
+
+Always deploy production (`simple-crm` on Cloudflare Workers) after merging a PR into `main` (unless the user explicitly asks to skip deploying):
+
+1. Sync local `main` with `origin/main` (`git checkout main`, then `git pull --ff-only origin main`).
+2. If the PR modified `src/db/schema.ts` or `drizzle/`, apply schema changes to Neon first (`npm run db:push`).
+3. Build and deploy the Worker (`npm run build`, then `npx cf deploy --prebuilt`).
+4. Verify the deploy succeeds and share the deployed commit and live URL (`https://simple-crm.dylan-c0a.workers.dev`).
+
 ## Documentation
 
 Full documentation: https://docs.astro.build
