@@ -1,7 +1,7 @@
 ---
 import { and, eq, gte, lt, ne } from "drizzle-orm";
 import AppLayout from "../../layouts/AppLayout.astro";
-import { jobs } from "../../db/schema";
+import { bookings, jobs } from "../../db/schema";
 import {
   addMonths,
   buildMonthGrid,
@@ -13,6 +13,7 @@ import {
   type CalendarJob,
 } from "../../lib/calendar";
 import { requirePhotographerOrRedirect } from "../../lib/request";
+import { formatTimeInTz, utcToZonedParts } from "../../lib/solar";
 import { statusLabel } from "../../lib/status";
 
 const auth = await requirePhotographerOrRedirect(Astro);
@@ -37,17 +38,36 @@ const monthGrids = Array.from({ length: monthCount }, (_, i) =>
   buildMonthGrid(addMonths(cursor, i)),
 );
 
-const rangeJobs = (await db.query.jobs.findMany({
-  where: and(
-    eq(jobs.workspaceId, workspace.id),
-    gte(jobs.eventDate, rangeStart),
-    lt(jobs.eventDate, rangeEnd),
-    ne(jobs.status, "cancelled"),
-  ),
-  with: { client: true },
-})) as CalendarJob[];
+const [rangeJobs, rangeBookings] = await Promise.all([
+  db.query.jobs.findMany({
+    where: and(
+      eq(jobs.workspaceId, workspace.id),
+      gte(jobs.eventDate, rangeStart),
+      lt(jobs.eventDate, rangeEnd),
+      ne(jobs.status, "cancelled"),
+    ),
+    with: { client: true },
+  }) as Promise<CalendarJob[]>,
+  db.query.bookings.findMany({
+    where: and(
+      eq(bookings.workspaceId, workspace.id),
+      gte(bookings.startsAt, rangeStart),
+      lt(bookings.startsAt, rangeEnd),
+      ne(bookings.status, "cancelled"),
+    ),
+    with: { bookingType: true },
+  }),
+]);
 
 const byDate = indexJobsByDateKey(rangeJobs);
+const bookingsByDate = new Map<string, typeof rangeBookings>();
+const timeZone = workspace.timezone || "America/Denver";
+for (const b of rangeBookings) {
+  const key = utcToZonedParts(b.startsAt, timeZone).dateKey;
+  const list = bookingsByDate.get(key) ?? [];
+  list.push(b);
+  bookingsByDate.set(key, list);
+}
 
 function link(opts: { month?: Date; view?: string }) {
   const m = opts.month ?? cursor;
@@ -112,8 +132,14 @@ const rangeLabel =
         <span class="h-2.5 w-2.5 rounded-sm bg-amber-500"></span> Proposal
       </span>
       <span class="inline-flex items-center gap-2">
+        <span class="h-2.5 w-2.5 rounded-sm bg-sky-600"></span> Call / Scheduled
+      </span>
+      <span class="inline-flex items-center gap-2">
         <span class="h-2.5 w-2.5 rounded-sm border border-[var(--color-line)] bg-white"></span> Open
       </span>
+      <a class="text-sm font-semibold text-[var(--color-accent)] hover:underline" href="/app/scheduling">
+        Scheduling →
+      </a>
     </div>
   </div>
 
@@ -210,6 +236,7 @@ const rangeLabel =
               ))}
               {grid.cells.map((cell) => {
                 const dayJobs = cell.dateKey ? byDate.get(cell.dateKey) ?? [] : [];
+                const dayBookings = cell.dateKey ? bookingsByDate.get(cell.dateKey) ?? [] : [];
                 const occ = cell.dateKey ? dayOccupancy(dayJobs) : "open";
                 return (
                   <div
@@ -243,6 +270,22 @@ const rangeLabel =
                           </li>
                         );
                       })}
+                      {dayBookings.map((b) => (
+                        <li>
+                          <a
+                            href="/app/scheduling"
+                            class:list={[
+                              "block truncate rounded px-1 py-0.5 text-[0.7rem] font-semibold",
+                              b.status === "confirmed"
+                                ? "bg-sky-100 text-sky-950"
+                                : "bg-amber-100/80 text-amber-950 ring-1 ring-amber-300",
+                            ]}
+                            title={`${b.bookingType?.name ?? "Booking"} · ${b.clientName} (${b.status})`}
+                          >
+                            {b.status === "confirmed" ? formatTimeInTz(b.startsAt, timeZone) : "Req"} · {b.clientName}
+                          </a>
+                        </li>
+                      ))}
                     </ul>
                   </div>
                 );

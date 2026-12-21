@@ -20,6 +20,7 @@ import { resolveNotice } from "../../lib/notices";
 import { isValidTimeZone, sanitizePublicHttpsUrl } from "../../lib/security";
 import { isTwilioConfigured } from "../../lib/sms";
 import { isSignWellConfigured } from "../../lib/signwell";
+import { isGoogleCalendarOAuthConfigured } from "../../lib/google-calendar";
 import {
   CONTRACT_MERGE_FIELDS,
   normalizeInstagramHandle,
@@ -173,6 +174,14 @@ const integrations = [
     name: "Gallery webhook (Pic-Time / Zapier)",
     ready: isGalleryWebhookConfigured(env),
     hint: "Set GALLERY_WEBHOOK_SECRET to auto-link galleries via POST /api/webhooks/gallery",
+  },
+  {
+    name: "Google Calendar (scheduling)",
+    ready:
+      Boolean(workspace.googleCalendarRefreshTokenEnc) ||
+      Boolean(workspace.externalIcalUrls?.length) ||
+      isGoogleCalendarOAuthConfigured(env),
+    hint: "Connect Google OAuth (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET) or paste a private .ics feed in Scheduling",
   },
 ];
 const galleryWebhookUrl = new URL("/api/webhooks/gallery", env.APP_URL).toString();

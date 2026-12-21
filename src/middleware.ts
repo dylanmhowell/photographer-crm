@@ -79,6 +79,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (
     pathname.startsWith("/app") ||
     pathname.startsWith("/c/") ||
+    pathname.startsWith("/book/") ||
     pathname.startsWith("/api/")
   ) {
     headers.set("Cache-Control", "no-store");

@@ -1,0 +1,494 @@
+---
+import "../../../styles/global.css";
+import { and, eq } from "drizzle-orm";
+import { bookings, bookingTypes, workspaces } from "../../../db/schema";
+import {
+  brandCssVariables,
+  googleFontsHref,
+  resolveBrand,
+} from "../../../lib/brand";
+import { resolveNotice } from "../../../lib/notices";
+import { getAppContext } from "../../../lib/request";
+import {
+  computeAvailability,
+  describeWeeklySchedule,
+} from "../../../lib/scheduling";
+import {
+  addDaysToDateKey,
+  formatDateHeadingInTz,
+  formatFullDateTimeInTz,
+  parseDateKey,
+  utcToZonedParts,
+} from "../../../lib/solar";
+import { resolveStudioName } from "../../../lib/studio";
+
+const { db, env } = await getAppContext(Astro);
+const workspaceSlug = Astro.params.workspaceSlug!;
+const typeSlug = Astro.params.typeSlug!;
+
+const workspace = await db.query.workspaces.findFirst({
+  where: eq(workspaces.slug, workspaceSlug),
+});
+if (!workspace) {
+  return new Response("Booking page not found", { status: 404 });
+}
+
+const bookingType = await db.query.bookingTypes.findFirst({
+  where: and(
+    eq(bookingTypes.workspaceId, workspace.id),
+    eq(bookingTypes.slug, typeSlug),
+    eq(bookingTypes.active, true),
+  ),
+  with: { package: true },
+});
+if (!bookingType) {
+  return new Response("Booking type not found", { status: 404 });
+}
+
+const brand = resolveBrand(workspace);
+const studioName = resolveStudioName(workspace);
+const timeZone = workspace.timezone || "America/Denver";
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const confirmedToken = Astro.url.searchParams.get("confirmed")?.trim() || null;
+const portalToken = Astro.url.searchParams.get("portal")?.trim() || null;
+
+const confirmedBooking = confirmedToken
+  ? await db.query.bookings.findFirst({
+      where: and(
+        eq(bookings.cancelToken, confirmedToken),
+        eq(bookings.workspaceId, workspace.id),
+      ),
+    })
+  : null;
+
+const now = new Date();
+const todayKey = utcToZonedParts(now, timeZone).dateKey;
+const rawStart = Astro.url.searchParams.get("start")?.trim() || "";
+const startDateKey =
+  rawStart && parseDateKey(rawStart) && rawStart >= todayKey ? rawStart : todayKey;
+const windowDays = 14;
+const prevStartKey = addDaysToDateKey(startDateKey, -windowDays);
+const nextStartKey = addDaysToDateKey(startDateKey, windowDays);
+const maxDateKey = addDaysToDateKey(todayKey, bookingType.maxAdvanceDays);
+const canGoPrev = startDateKey > todayKey;
+const canGoNext = nextStartKey <= maxDateKey;
+
+const availability = confirmedBooking
+  ? null
+  : await computeAvailability({
+      db,
+      env,
+      workspace,
+      bookingType,
+      startDateKey,
+      days: windowDays,
+      now,
+    });
+
+const interactiveDays = (availability?.days ?? []).filter(
+  (d) => d.mode === "open" || d.mode === "by_request",
+);
+const defaultDayKey =
+  interactiveDays.find((d) => d.mode === "open")?.dateKey ??
+  interactiveDays[0]?.dateKey ??
+  null;
+
+const basePath = `/book/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(typeSlug)}`;
+const postAction = `/api/book/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(typeSlug)}`;
+---
+
+<!doctype html>
+<html lang="en" style={brandCssVariables(brand)}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href={googleFontsHref(brand)} rel="stylesheet" />
+    <title>{bookingType.name} · {studioName}</title>
+  </head>
+  <body>
+    <div class="mx-auto min-h-screen max-w-3xl px-4 py-10 sm:px-6">
+      <header class="mb-8 text-center">
+        {
+          brand.logoUrl && (
+            <img
+              src={brand.logoUrl}
+              alt={studioName}
+              class="mx-auto mb-3 max-h-16 w-auto object-contain"
+            />
+          )
+        }
+        <p class="text-sm font-semibold tracking-wide text-[var(--color-accent)]">
+          {studioName}
+        </p>
+        <h1 class="mt-1 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+          {bookingType.name}
+        </h1>
+        {
+          bookingType.description && (
+            <p class="mx-auto mt-2 max-w-xl text-sm text-[var(--color-ink-muted)]">
+              {bookingType.description}
+            </p>
+          )
+        }
+        <div class="mt-3 flex flex-wrap items-center justify-center gap-3 text-xs text-[var(--color-ink-muted)]">
+          <span class="rounded-full border border-[var(--color-line)] bg-white/80 px-3 py-1 font-medium">
+            {bookingType.durationMinutes} min
+          </span>
+          {
+            bookingType.locationText && (
+              <span class="rounded-full border border-[var(--color-line)] bg-white/80 px-3 py-1 font-medium">
+                {bookingType.locationText}
+              </span>
+            )
+          }
+          <span class="rounded-full border border-[var(--color-line)] bg-white/80 px-3 py-1 font-medium">
+            Timezone: {timeZone}
+          </span>
+        </div>
+      </header>
+
+      {
+        notice && (
+          <p class="mb-5 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {notice}
+          </p>
+        )
+      }
+
+      {
+        confirmedBooking ? (
+          <section class="panel mx-auto max-w-xl text-center">
+            <span class="status-pill bg-teal-100 text-teal-900">
+              {confirmedBooking.status === "confirmed" ? "Confirmed" : "Request sent"}
+            </span>
+            <h2 class="mt-3 font-display text-2xl font-semibold">
+              {confirmedBooking.status === "confirmed"
+                ? "You're on the calendar!"
+                : "Thanks — we received your request"}
+            </h2>
+            <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+              {confirmedBooking.status === "confirmed"
+                ? `${formatFullDateTimeInTz(confirmedBooking.startsAt, timeZone)} (${timeZone})`
+                : `Requested day: ${formatDateHeadingInTz(confirmedBooking.startsAt, timeZone)}${confirmedBooking.requestedDateLabel ? ` · Preferred time: ${confirmedBooking.requestedDateLabel}` : ""}`}
+            </p>
+            <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+              We sent a confirmation email to <strong>{confirmedBooking.clientEmail}</strong>.
+            </p>
+
+            <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+              {portalToken && (
+                <a
+                  href={`/c/${encodeURIComponent(portalToken)}`}
+                  class="btn btn-primary"
+                >
+                  Continue to contract &amp; payment →
+                </a>
+              )}
+              {confirmedBooking.status === "confirmed" && (
+                <a
+                  href={`/api/book/ics/${encodeURIComponent(confirmedBooking.cancelToken)}`}
+                  class="btn btn-secondary"
+                >
+                  Download calendar invite (.ics)
+                </a>
+              )}
+            </div>
+          </section>
+        ) : (
+          <div
+            id="bookingApp"
+            class="grid gap-6 md:grid-cols-[1.05fr_1fr]"
+            data-days={JSON.stringify(availability?.days ?? [])}
+            data-default-day={defaultDayKey ?? ""}
+          >
+            <section class="panel">
+              <div class="mb-4 flex items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-base font-semibold">1. Pick a day</h2>
+                  <p class="text-xs text-[var(--color-ink-muted)]">
+                    {describeWeeklySchedule(bookingType)}
+                  </p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  {canGoPrev && (
+                    <a
+                      href={`${basePath}?start=${prevStartKey < todayKey ? todayKey : prevStartKey}`}
+                      class="btn btn-secondary !px-2.5 !py-1 text-xs"
+                    >
+                      ← Prev
+                    </a>
+                  )}
+                  {canGoNext && (
+                    <a
+                      href={`${basePath}?start=${nextStartKey}`}
+                      class="btn btn-secondary !px-2.5 !py-1 text-xs"
+                    >
+                      Next →
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {interactiveDays.length === 0 ? (
+                <div class="rounded-xl border border-dashed border-[var(--color-line)] p-5 text-center text-sm text-[var(--color-ink-muted)]">
+                  <p>No open times in these 2 weeks.</p>
+                  {canGoNext && (
+                    <a
+                      href={`${basePath}?start=${nextStartKey}`}
+                      class="mt-2 inline-block font-semibold text-[var(--color-accent)] hover:underline"
+                    >
+                      Check the next 2 weeks →
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <div class="grid gap-2 sm:grid-cols-2">
+                  {interactiveDays.map((day) => {
+                    const isSelected = day.dateKey === defaultDayKey;
+                    return (
+                      <button
+                        type="button"
+                        data-day-btn={day.dateKey}
+                        class:list={[
+                          "flex flex-col items-start rounded-xl border p-3 text-left transition-colors cursor-pointer",
+                          isSelected
+                            ? "border-[var(--color-accent)] bg-white ring-2 ring-[var(--color-accent)]/25"
+                            : "border-[var(--color-line)] bg-white/80 hover:border-[var(--color-accent)]",
+                        ]}
+                      >
+                        <span class="text-sm font-semibold text-[var(--color-ink)]">
+                          {day.headingLabel}
+                        </span>
+                        {day.mode === "open" ? (
+                          <span class="mt-0.5 text-xs font-medium text-[var(--color-accent)]">
+                            {day.slots.length} open{" "}
+                            {day.slots.length === 1 ? "slot" : "slots"}
+                            {day.sunsetTimeLabel ? ` · sunset ${day.sunsetTimeLabel}` : ""}
+                          </span>
+                        ) : (
+                          <span class="mt-0.5 text-xs font-medium text-amber-800">
+                            By request
+                            {day.sunsetTimeLabel ? ` · sunset ${day.sunsetTimeLabel}` : ""}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            <section class="panel">
+              <h2 class="text-base font-semibold">2. Choose a time &amp; confirm</h2>
+              <p id="selectedDaySummary" class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+                Select a day on the left to see available times.
+              </p>
+
+              {/* Slot buttons container for open days */}
+              <div id="slotPickerWrap" class="mt-4 hidden space-y-2">
+                <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                  Available times ({timeZone})
+                </p>
+                <div id="slotButtons" class="grid gap-2"></div>
+              </div>
+
+              {/* Request notice for by_request days */}
+              <div
+                id="requestBanner"
+                class="mt-4 hidden rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950"
+              >
+                <p id="requestBannerText" class="font-medium"></p>
+              </div>
+
+              <form id="bookingForm" method="POST" action={postAction} class="mt-4 hidden grid gap-3.5">
+                <input type="hidden" id="formMode" name="mode" value="slot" />
+                <input type="hidden" id="formStartsAtIso" name="startsAtIso" value="" />
+                <input type="hidden" id="formRequestDateKey" name="requestDateKey" value="" />
+
+                <div id="preferredTimeField" class="field hidden">
+                  <label for="preferredTime">Preferred time of day</label>
+                  <input
+                    id="preferredTime"
+                    name="preferredTime"
+                    maxlength="120"
+                    placeholder={
+                      bookingType.kind === "portrait"
+                        ? "e.g. Evening around golden hour"
+                        : "e.g. Morning around 10 AM or late afternoon"
+                    }
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="clientName">Your name</label>
+                  <input id="clientName" name="clientName" required maxlength="120" />
+                </div>
+
+                <div class="field">
+                  <label for="clientEmail">Email</label>
+                  <input id="clientEmail" name="clientEmail" type="email" required maxlength="254" />
+                </div>
+
+                <div class="field">
+                  <label for="clientPhone">
+                    Phone {bookingType.kind === "call" ? "(for our call)" : "(optional)"}
+                  </label>
+                  <input
+                    id="clientPhone"
+                    name="clientPhone"
+                    type="tel"
+                    maxlength="40"
+                    required={bookingType.kind === "call"}
+                    placeholder="(555) 123-4567"
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="notes">Notes (optional)</label>
+                  <textarea
+                    id="notes"
+                    name="notes"
+                    rows="2"
+                    maxlength="1000"
+                    placeholder="Share any details, location ideas, or questions."
+                  ></textarea>
+                </div>
+
+                <button id="submitBookingBtn" class="btn btn-primary w-full" type="submit">
+                  Confirm booking
+                </button>
+              </form>
+            </section>
+          </div>
+        )
+      }
+    </div>
+  </body>
+</html>
+
+<script>
+  const root = document.getElementById("bookingApp");
+  if (root) {
+    type Slot = {
+      startsAtIso: string;
+      endsAtIso: string;
+      startLabel: string;
+      endLabel: string;
+      rangeLabel: string;
+    };
+    type DayAvail = {
+      dateKey: string;
+      headingLabel: string;
+      mode: "open" | "by_request" | "blocked" | "unavailable";
+      sunsetTimeLabel: string | null;
+      byRequestNote: string | null;
+      slots: Slot[];
+    };
+
+    let days: DayAvail[] = [];
+    try {
+      days = JSON.parse(root.dataset.days || "[]");
+    } catch {
+      days = [];
+    }
+    const dayMap = new Map(days.map((d) => [d.dateKey, d]));
+
+    const summaryEl = document.getElementById("selectedDaySummary");
+    const slotPickerWrap = document.getElementById("slotPickerWrap");
+    const slotButtons = document.getElementById("slotButtons");
+    const requestBanner = document.getElementById("requestBanner");
+    const requestBannerText = document.getElementById("requestBannerText");
+    const bookingForm = document.getElementById("bookingForm");
+    const formMode = document.getElementById("formMode") as HTMLInputElement | null;
+    const formStartsAtIso = document.getElementById("formStartsAtIso") as HTMLInputElement | null;
+    const formRequestDateKey = document.getElementById("formRequestDateKey") as HTMLInputElement | null;
+    const preferredTimeField = document.getElementById("preferredTimeField");
+    const submitBtn = document.getElementById("submitBookingBtn") as HTMLButtonElement | null;
+
+    const selectSlot = (iso: string, label: string) => {
+      if (formStartsAtIso) formStartsAtIso.value = iso;
+      slotButtons?.querySelectorAll<HTMLButtonElement>("[data-slot-iso]").forEach((btn) => {
+        const active = btn.dataset.slotIso === iso;
+        btn.classList.toggle("border-[var(--color-accent)]", active);
+        btn.classList.toggle("bg-[var(--color-accent)]", active);
+        btn.classList.toggle("text-white", active);
+        btn.classList.toggle("bg-white", !active);
+      });
+      if (submitBtn) submitBtn.textContent = `Book ${label}`;
+      bookingForm?.classList.remove("hidden");
+    };
+
+    const selectDay = (dateKey: string) => {
+      const day = dayMap.get(dateKey);
+      if (!day) return;
+
+      root.querySelectorAll<HTMLButtonElement>("[data-day-btn]").forEach((btn) => {
+        const active = btn.dataset.dayBtn === dateKey;
+        btn.classList.toggle("border-[var(--color-accent)]", active);
+        btn.classList.toggle("ring-2", active);
+        btn.classList.toggle("ring-[var(--color-accent)]/25", active);
+        btn.classList.toggle("border-[var(--color-line)]", !active);
+      });
+
+      if (summaryEl) {
+        summaryEl.textContent = day.sunsetTimeLabel
+          ? `${day.headingLabel} · Sunset at ${day.sunsetTimeLabel}`
+          : day.headingLabel;
+      }
+
+      if (day.mode === "by_request") {
+        slotPickerWrap?.classList.add("hidden");
+        requestBanner?.classList.remove("hidden");
+        if (requestBannerText) {
+          requestBannerText.textContent =
+            day.byRequestNote || "This day is available by request. Tell us your preferred time and we'll follow up.";
+        }
+        if (formMode) formMode.value = "request";
+        if (formRequestDateKey) formRequestDateKey.value = day.dateKey;
+        if (formStartsAtIso) formStartsAtIso.value = "";
+        preferredTimeField?.classList.remove("hidden");
+        if (submitBtn) submitBtn.textContent = `Request ${day.headingLabel}`;
+        bookingForm?.classList.remove("hidden");
+        return;
+      }
+
+      requestBanner?.classList.add("hidden");
+      preferredTimeField?.classList.add("hidden");
+      if (formMode) formMode.value = "slot";
+      if (formRequestDateKey) formRequestDateKey.value = "";
+
+      if (slotButtons) {
+        slotButtons.innerHTML = "";
+        day.slots.forEach((slot) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.dataset.slotIso = slot.startsAtIso;
+          btn.textContent = slot.rangeLabel;
+          btn.className =
+            "cursor-pointer rounded-lg border border-[var(--color-line)] bg-white px-3.5 py-2.5 text-sm font-semibold transition-colors hover:border-[var(--color-accent)]";
+          btn.addEventListener("click", () => selectSlot(slot.startsAtIso, slot.startLabel));
+          slotButtons.appendChild(btn);
+        });
+      }
+
+      slotPickerWrap?.classList.remove("hidden");
+      if (day.slots.length > 0) {
+        selectSlot(day.slots[0]!.startsAtIso, day.slots[0]!.startLabel);
+      } else {
+        bookingForm?.classList.add("hidden");
+      }
+    };
+
+    root.querySelectorAll<HTMLButtonElement>("[data-day-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.dayBtn) selectDay(btn.dataset.dayBtn);
+      });
+    });
+
+    const initialDay = root.dataset.defaultDay;
+    if (initialDay) selectDay(initialDay);
+  }
+</script>

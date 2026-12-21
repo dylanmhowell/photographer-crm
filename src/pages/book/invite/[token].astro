@@ -1,0 +1,247 @@
+---
+import "../../../styles/global.css";
+import { eq } from "drizzle-orm";
+import { callSlotInvites } from "../../../db/schema";
+import {
+  brandCssVariables,
+  googleFontsHref,
+  resolveBrand,
+} from "../../../lib/brand";
+import { resolveNotice } from "../../../lib/notices";
+import { getAppContext } from "../../../lib/request";
+import { isSlotAvailable } from "../../../lib/scheduling";
+import {
+  formatDateHeadingInTz,
+  formatFullDateTimeInTz,
+  formatTimeInTz,
+} from "../../../lib/solar";
+import { resolveStudioName } from "../../../lib/studio";
+
+const { db, env } = await getAppContext(Astro);
+const token = Astro.params.token!;
+
+const invite = await db.query.callSlotInvites.findFirst({
+  where: eq(callSlotInvites.token, token),
+  with: {
+    workspace: true,
+    bookingType: true,
+    booking: true,
+    job: { with: { client: true } },
+  },
+});
+
+if (!invite || !invite.workspace || !invite.job?.client) {
+  return new Response("Invitation not found", { status: 404 });
+}
+
+const workspace = invite.workspace;
+const brand = resolveBrand(workspace);
+const studioName = resolveStudioName(workspace);
+const timeZone = workspace.timezone || "America/Denver";
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const preselectedSlotId = Astro.url.searchParams.get("slot")?.trim() || "";
+
+const now = Date.now();
+const slotStatuses = invite.booking
+  ? []
+  : await Promise.all(
+      invite.slots.map(async (slot) => {
+        const start = new Date(slot.startsAt);
+        const end = new Date(slot.endsAt);
+        const inFuture = start.getTime() > now;
+        const available = inFuture
+          ? await isSlotAvailable({
+              db,
+              env,
+              workspace,
+              startsAt: start,
+              endsAt: end,
+              bufferBeforeMinutes: invite.bookingType?.bufferBeforeMinutes ?? 0,
+              bufferAfterMinutes: invite.bookingType?.bufferAfterMinutes ?? 15,
+            })
+          : false;
+        return {
+          ...slot,
+          available,
+          dateLabel: formatDateHeadingInTz(start, timeZone),
+          timeLabel: `${formatTimeInTz(start, timeZone)} – ${formatTimeInTz(end, timeZone)}`,
+        };
+      }),
+    );
+
+const defaultSlotId =
+  slotStatuses.find((s) => s.id === preselectedSlotId && s.available)?.id ??
+  slotStatuses.find((s) => s.available)?.id ??
+  "";
+
+const fullBookingUrl = invite.bookingType
+  ? `/book/${encodeURIComponent(workspace.slug)}/${encodeURIComponent(invite.bookingType.slug)}`
+  : null;
+const portalUrl = `/c/${encodeURIComponent(invite.job.clientToken)}`;
+---
+
+<!doctype html>
+<html lang="en" style={brandCssVariables(brand)}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href={googleFontsHref(brand)} rel="stylesheet" />
+    <title>Pick a call time · {studioName}</title>
+  </head>
+  <body>
+    <div class="mx-auto flex min-h-screen max-w-xl flex-col justify-center px-4 py-10">
+      <header class="mb-6 text-center">
+        {
+          brand.logoUrl && (
+            <img
+              src={brand.logoUrl}
+              alt={studioName}
+              class="mx-auto mb-3 max-h-16 w-auto object-contain"
+            />
+          )
+        }
+        <p class="text-sm font-semibold text-[var(--color-accent)]">{studioName}</p>
+        <h1 class="mt-1 font-display text-3xl font-semibold tracking-tight">
+          {invite.booking ? "Your call is booked!" : "Choose a time to chat"}
+        </h1>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          For {invite.job.client.name} · {invite.job.title}
+        </p>
+      </header>
+
+      {
+        notice && (
+          <p class="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {notice}
+          </p>
+        )
+      }
+
+      {
+        invite.booking ? (
+          <section class="panel text-center">
+            <span class="status-pill bg-teal-100 text-teal-900">Confirmed</span>
+            <p class="mt-3 text-lg font-semibold">
+              {formatFullDateTimeInTz(invite.booking.startsAt, timeZone)}
+            </p>
+            <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+              Timezone: {timeZone}
+              {invite.bookingType?.locationText ? ` · ${invite.bookingType.locationText}` : ""}
+            </p>
+            <p class="mt-3 text-sm text-[var(--color-ink-muted)]">
+              We emailed a calendar invite to <strong>{invite.booking.clientEmail}</strong>.
+            </p>
+            <div class="mt-6 flex flex-wrap justify-center gap-3">
+              <a
+                href={`/api/book/ics/${encodeURIComponent(invite.booking.cancelToken)}`}
+                class="btn btn-primary"
+              >
+                Download calendar invite (.ics)
+              </a>
+              <a href={portalUrl} class="btn btn-secondary">
+                View your proposal
+              </a>
+            </div>
+          </section>
+        ) : (
+          <section class="panel">
+            {invite.message && (
+              <p class="mb-4 rounded-xl bg-[var(--color-paper)] p-3.5 text-sm text-[var(--color-ink)]">
+                {invite.message}
+              </p>
+            )}
+
+            {slotStatuses.some((s) => s.available) ? (
+              <form
+                method="POST"
+                action={`/api/book/invite/${encodeURIComponent(token)}`}
+                class="grid gap-4"
+              >
+                <div class="space-y-2">
+                  <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                    Select one of these times ({timeZone})
+                  </p>
+                  {slotStatuses.map((slot) => (
+                    <label
+                      class:list={[
+                        "flex items-center justify-between gap-3 rounded-xl border p-3.5",
+                        slot.available
+                          ? "cursor-pointer border-[var(--color-line)] bg-white hover:border-[var(--color-accent)]"
+                          : "border-[var(--color-line)] bg-stone-100 opacity-60",
+                      ]}
+                    >
+                      <span class="flex items-center gap-3">
+                        <input
+                          type="radio"
+                          name="slotId"
+                          value={slot.id}
+                          disabled={!slot.available}
+                          checked={slot.id === defaultSlotId}
+                          required
+                        />
+                        <span>
+                          <span class="block text-sm font-semibold">{slot.dateLabel}</span>
+                          <span class="block text-xs text-[var(--color-ink-muted)]">
+                            {slot.timeLabel}
+                          </span>
+                        </span>
+                      </span>
+                      {!slot.available && (
+                        <span class="text-xs font-semibold text-stone-600">Unavailable</span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+
+                <div class="field">
+                  <label for="clientPhone">Best phone number for the call</label>
+                  <input
+                    id="clientPhone"
+                    name="clientPhone"
+                    type="tel"
+                    maxlength="40"
+                    value={invite.job.client.phone ?? ""}
+                    placeholder="(555) 123-4567"
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="notes">Anything you'd like to cover? (optional)</label>
+                  <textarea id="notes" name="notes" rows="2" maxlength="1000"></textarea>
+                </div>
+
+                <button class="btn btn-primary w-full" type="submit">
+                  Confirm call time
+                </button>
+              </form>
+            ) : (
+              <div class="text-center text-sm text-[var(--color-ink-muted)]">
+                <p>All proposed times have passed or been booked.</p>
+                {fullBookingUrl && (
+                  <a href={fullBookingUrl} class="btn btn-primary mt-4">
+                    View all open times →
+                  </a>
+                )}
+              </div>
+            )}
+
+            {fullBookingUrl && (
+              <p class="mt-4 text-center text-xs text-[var(--color-ink-muted)]">
+                Need a different day?{" "}
+                <a
+                  href={fullBookingUrl}
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  See all open times or request a weekend slot
+                </a>
+              </p>
+            )}
+          </section>
+        )
+      }
+    </div>
+  </body>
+</html>

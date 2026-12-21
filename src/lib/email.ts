@@ -8,6 +8,22 @@ function sanitizeResendTagValue(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 256) || "unknown";
 }
 
+export type EmailAttachment = {
+  filename: string;
+  /** UTF-8 string or base64 content (when base64 = true) */
+  content: string;
+  contentType?: string;
+};
+
+function utf8ToBase64(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
 export async function sendEmail(
   db: Db,
   env: AppEnv,
@@ -18,6 +34,7 @@ export async function sendEmail(
     to: string;
     subject: string;
     html: string;
+    attachments?: EmailAttachment[];
   },
 ): Promise<{ id: string; providerMessageId: string | null; sent: boolean }> {
   let providerMessageId: string | null = null;
@@ -47,6 +64,15 @@ export async function sendEmail(
         subject: opts.subject,
         html: opts.html,
         tags,
+        ...(opts.attachments?.length
+          ? {
+              attachments: opts.attachments.map((att) => ({
+                filename: att.filename,
+                content: utf8ToBase64(att.content),
+                ...(att.contentType ? { content_type: att.contentType } : {}),
+              })),
+            }
+          : {}),
       }),
     });
     if (!res.ok) {

@@ -25,6 +25,9 @@ export type AppEnv = {
   CRON_SECRET?: string;
   /** Protects /api/webhooks/gallery (e.g. Pic-Time via Zapier or custom gallery automation) */
   GALLERY_WEBHOOK_SECRET?: string;
+  /** Optional Google Calendar OAuth credentials for real-time free/busy sync & event creation */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   /**
    * When "true" or "1", allows multiple studio accounts to sign up.
    * Default (unset / "false"): single-owner mode — sign-up locks once the first workspace exists.
@@ -119,6 +122,8 @@ export function readEnv(
     SIGNWELL_TEST_MODE: merged.SIGNWELL_TEST_MODE,
     CRON_SECRET: merged.CRON_SECRET,
     GALLERY_WEBHOOK_SECRET: merged.GALLERY_WEBHOOK_SECRET,
+    GOOGLE_CLIENT_ID: merged.GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: merged.GOOGLE_CLIENT_SECRET,
     ALLOW_SIGNUP: merged.ALLOW_SIGNUP,
     DEMO_LOGIN_ENABLED: merged.DEMO_LOGIN_ENABLED,
     DEMO_EMAIL: merged.DEMO_EMAIL,
