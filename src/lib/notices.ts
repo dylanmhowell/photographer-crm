@@ -104,6 +104,26 @@ export const NOTICE_MESSAGES = {
   call_invite_logged: "Proposed call times saved (RESEND_API_KEY is not set, so no real email was sent).",
   call_invite_invalid: "Please choose 1 to 3 open time slots to propose.",
   call_invite_failed: "Unable to send proposed call times. Please try again.",
+  inquiry_created: "Inquiry added — your reply is drafted below. Review it and hit send.",
+  inquiry_sent: "Reply emailed with your call times.",
+  inquiry_sent_sms: "Reply emailed and follow-up text sent.",
+  inquiry_sent_sms_queued:
+    "Reply emailed. The follow-up text will go out tomorrow unless they book a call first.",
+  inquiry_sent_sms_manual:
+    "Reply emailed. Twilio isn't set up, so use “Text from my phone” below to send the follow-up.",
+  inquiry_sent_sms_failed:
+    "Reply emailed, but the follow-up text failed. Use “Text from my phone” below instead.",
+  inquiry_logged:
+    "Reply saved (RESEND_API_KEY is not set, so no real email was sent).",
+  inquiry_send_failed: "Unable to send the reply. Check your Resend settings and try again.",
+  inquiry_slots_required: "Choose 1 to 3 call times to include in the reply.",
+  inquiry_reply_required: "The reply needs a subject and a message.",
+  inquiry_draft_saved: "Draft saved.",
+  inquiry_draft_regenerated: "Draft rebuilt with fresh availability.",
+  inquiry_updated: "Inquiry updated.",
+  inquiry_sms_marked: "Marked the follow-up text as sent.",
+  inquiry_sms_cancelled: "Scheduled follow-up text cancelled.",
+  inquiry_deleted: "Inquiry deleted.",
 } as const;
 
 export type NoticeCode = keyof typeof NOTICE_MESSAGES;
@@ -134,6 +154,7 @@ export const ERROR_MESSAGES = {
     "Could not save proposal template. Please try again.",
   unauthorized_workspace:
     "This account does not have access to this studio instance.",
+  invalid_inquiry: "Please enter a name and a valid email address.",
   demo_disabled: "Demo login is not enabled on this instance.",
   demo_login_failed:
     "Could not sign in to the demo workspace. Please check DEMO_EMAIL and DEMO_PASSWORD.",

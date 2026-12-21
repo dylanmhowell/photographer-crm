@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { callSlotInvites } from "../../../../db/schema";
+import { markInquiryCallBooked } from "../../../../lib/inquiries";
 import { getAppContext } from "../../../../lib/request";
 import { createBookingRecord, isSlotAvailable } from "../../../../lib/scheduling";
 import { checkRateLimit, getClientIp } from "../../../../lib/security";
@@ -22,10 +23,12 @@ export const POST: APIRoute = async (context) => {
       workspace: true,
       bookingType: true,
       job: { with: { client: true } },
+      inquiry: { with: { client: true } },
     },
   });
 
-  if (!invite || !invite.workspace || !invite.job?.client) {
+  const client = invite?.job?.client ?? invite?.inquiry?.client ?? null;
+  if (!invite || !invite.workspace || !client) {
     return new Response("Invitation not found", { status: 404 });
   }
 
@@ -74,12 +77,12 @@ export const POST: APIRoute = async (context) => {
     status: "confirmed",
     startsAt,
     endsAt,
-    clientName: invite.job.client.name,
-    clientEmail: invite.job.client.email,
-    clientPhone: clientPhone || invite.job.client.phone || null,
+    clientName: client.name,
+    clientEmail: client.email,
+    clientPhone: clientPhone || client.phone || null,
     notes: notes || null,
-    jobId: invite.job.id,
-    clientId: invite.job.client.id,
+    jobId: invite.job?.id ?? null,
+    clientId: client.id,
     titleOverride: invite.title,
   });
 
@@ -90,6 +93,10 @@ export const POST: APIRoute = async (context) => {
       bookingId: created.bookingId,
     })
     .where(eq(callSlotInvites.id, invite.id));
+
+  if (invite.inquiryId) {
+    await markInquiryCallBooked(db, invite.inquiryId);
+  }
 
   return context.redirect(basePath);
 };

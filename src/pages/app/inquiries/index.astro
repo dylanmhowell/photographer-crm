@@ -1,0 +1,278 @@
+---
+import { desc, eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { inquiries, type InquiryStatus } from "../../../db/schema";
+import {
+  DATE_CHECK_META,
+  INQUIRY_STATUS_META,
+  formatInquiryDate,
+  inquirySourceLabel,
+  isInquiryBooked,
+} from "../../../lib/inquiries";
+import { resolveNotice } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { normalizeWebsiteUrl } from "../../../lib/studio";
+import { formatStudioDateTime } from "../../../lib/tracking";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace, env } = auth;
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+
+const rows = await db.query.inquiries.findMany({
+  where: eq(inquiries.workspaceId, workspace.id),
+  with: { job: { columns: { id: true, status: true, title: true } } },
+  orderBy: [desc(inquiries.createdAt)],
+  limit: 500,
+});
+
+const TABS = [
+  { key: "needs_reply", label: "Needs reply", statuses: ["new"] },
+  { key: "in_progress", label: "In progress", statuses: ["replied", "call_booked"] },
+  { key: "booked", label: "Booked", statuses: ["booked"] },
+  { key: "closed", label: "Lost & spam", statuses: ["lost", "spam"] },
+  { key: "all", label: "All", statuses: [] },
+] as const satisfies readonly { key: string; label: string; statuses: readonly InquiryStatus[] }[];
+
+function inTab(tab: (typeof TABS)[number], row: (typeof rows)[number]): boolean {
+  if (tab.key === "all") return row.status !== "spam";
+  if (tab.key === "booked") return isInquiryBooked(row);
+  if (tab.key === "in_progress") {
+    return (tab.statuses as readonly string[]).includes(row.status) && !isInquiryBooked(row);
+  }
+  return (tab.statuses as readonly string[]).includes(row.status);
+}
+
+const counts = Object.fromEntries(TABS.map((t) => [t.key, rows.filter((r) => inTab(t, r)).length]));
+const requestedTab = Astro.url.searchParams.get("tab");
+const activeTab =
+  TABS.find((t) => t.key === requestedTab) ??
+  (counts.needs_reply ? TABS[0] : TABS[TABS.length - 1]!);
+const visible = rows.filter((r) => inTab(activeTab, r));
+
+const monthStart = new Date();
+monthStart.setUTCDate(1);
+monthStart.setUTCHours(0, 0, 0, 0);
+const thisMonth = rows.filter((r) => r.createdAt >= monthStart && r.status !== "spam").length;
+
+const endpointUrl = new URL(`/api/intake/${encodeURIComponent(workspace.slug)}`, env.APP_URL).toString();
+const endpointPath = new URL(endpointUrl).pathname;
+const website = normalizeWebsiteUrl(workspace.websiteUrl);
+const thankYouUrl = website ? new URL("/thank-you", website).toString() : "https://yourstudio.com/thank-you";
+
+const snippet = `<form action="${endpointUrl}" method="POST">
+  <input name="name" placeholder="Your name" required>
+  <input name="partner_name" placeholder="Partner's name">
+  <input name="email" type="email" placeholder="Email" required>
+  <input name="phone" type="tel" placeholder="Phone (for a quick text)">
+  <select name="event_type">
+    <option>Wedding</option><option>Elopement</option><option>Engagement</option>
+    <option>Portrait session</option><option>Other</option>
+  </select>
+  <input name="event_date" type="date">
+  <input name="location" placeholder="Venue / location">
+  <select name="how_did_you_hear">
+    <option value="">How did you hear about me?</option>
+    <option>Google</option><option>Instagram</option><option>Facebook</option>
+    <option>TikTok</option><option>Pinterest</option><option>The Knot</option>
+    <option>WeddingWire</option><option>Friend / referral</option>
+    <option>Venue / vendor</option><option>Past client</option><option>Other</option>
+  </select>
+  <textarea name="message" placeholder="Tell me about your plans!"></textarea>
+
+  <!-- Spam trap: keep hidden -->
+  <input name="company_website" tabindex="-1" autocomplete="off" aria-hidden="true"
+    style="position:absolute;left:-9999px">
+  <!-- Where to send people after they submit -->
+  <input type="hidden" name="redirect" value="${thankYouUrl}">
+  <!-- Filled automatically for source tracking -->
+  <input type="hidden" name="utm_source"><input type="hidden" name="utm_medium">
+  <input type="hidden" name="utm_campaign"><input type="hidden" name="referrer">
+  <input type="hidden" name="landing_page">
+  <button type="submit">Send inquiry</button>
+</form>
+<script>
+(function () {
+  var key = "crm_attribution", p = new URLSearchParams(location.search), a = null;
+  try { a = JSON.parse(sessionStorage.getItem(key) || "null"); } catch (e) {}
+  if (!a) {
+    a = { utm_source: p.get("utm_source") || "", utm_medium: p.get("utm_medium") || "",
+      utm_campaign: p.get("utm_campaign") || "", referrer: document.referrer || "",
+      landing_page: location.href };
+    try { sessionStorage.setItem(key, JSON.stringify(a)); } catch (e) {}
+  }
+  document.querySelectorAll('form[action$="${endpointPath}"]').forEach(function (f) {
+    Object.keys(a).forEach(function (n) {
+      var el = f.querySelector('[name="' + n + '"]');
+      if (el && !el.value) el.value = a[n];
+    });
+  });
+})();
+</script>`;
+---
+
+<AppLayout title="Inquiries" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight">Inquiries</h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        New leads arrive with a reply already drafted: date checked, 3 open call times picked.
+        Review, tweak if needed, and send.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <a class="btn btn-secondary" href="/app/reports#inquiries">Reports</a>
+      <a class="btn btn-primary" href="/app/inquiries/new">Add inquiry</a>
+    </div>
+  </div>
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+
+  <div class="mb-5 grid gap-4 sm:grid-cols-3">
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Waiting on you</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{counts.needs_reply}</p>
+    </div>
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">This month</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{thisMonth}</p>
+    </div>
+    <div class="panel">
+      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked (all time)</p>
+      <p class="mt-2 font-display text-3xl font-semibold">{counts.booked}</p>
+    </div>
+  </div>
+
+  <div class="mb-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter inquiries">
+    {
+      TABS.map((tab) => (
+        <a
+          href={`/app/inquiries?tab=${tab.key}`}
+          class:list={[
+            "rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors",
+            activeTab.key === tab.key
+              ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+              : "border border-[var(--color-line)] bg-white/80 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+          ]}
+        >
+          {tab.label} ({counts[tab.key]})
+        </a>
+      ))
+    }
+  </div>
+
+  <section class="panel mb-6">
+    {
+      visible.length === 0 ? (
+        <p class="text-[var(--color-ink-muted)]">
+          {rows.length === 0
+            ? "No inquiries yet. Connect your website contact form below, or add one manually."
+            : "Nothing here right now."}
+        </p>
+      ) : (
+        <ul class="divide-y divide-[var(--color-line)]">
+          {visible.map((row) => {
+            const status = isInquiryBooked(row) ? INQUIRY_STATUS_META.booked : INQUIRY_STATUS_META[row.status];
+            const dateLabel = formatInquiryDate(row.eventDate) ?? row.eventDateText;
+            const check = row.eventDate && row.dateCheck ? DATE_CHECK_META[row.dateCheck.status] : null;
+            return (
+              <li>
+                <a
+                  href={`/app/inquiries/${encodeURIComponent(row.id)}`}
+                  class="-mx-2 flex flex-wrap items-center justify-between gap-3 rounded-lg px-2 py-3 hover:bg-black/[0.03]"
+                >
+                  <div class="min-w-0">
+                    <p class="font-semibold">
+                      {row.name}
+                      {row.eventType && (
+                        <span class="font-normal text-[var(--color-ink-muted)]"> · {row.eventType}</span>
+                      )}
+                    </p>
+                    <p class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--color-ink-muted)]">
+                      <span>{dateLabel ?? "No date yet"}</span>
+                      {check && <span class:list={["status-pill", check.className]}>{check.label}</span>}
+                      <span>· {inquirySourceLabel(row.source)}</span>
+                      <span>· {formatStudioDateTime(row.createdAt, workspace.timezone)}</span>
+                    </p>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    {row.smsFollowUpDueAt && !row.smsFollowUpSentAt && (
+                      <span class="text-xs font-semibold text-[var(--color-ink-muted)]">Text queued</span>
+                    )}
+                    <span class:list={["status-pill", status.className]}>{status.label}</span>
+                  </div>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )
+    }
+  </section>
+
+  <details class="panel" open={rows.length === 0}>
+    <summary class="cursor-pointer text-lg font-semibold">Connect your website contact form</summary>
+    <div class="mt-4 space-y-4 text-sm">
+      <p class="text-[var(--color-ink-muted)]">
+        Point your contact form at this address. Every submission becomes an inquiry here, you get
+        an email with a link to the drafted reply, and the lead source is recorded automatically.
+      </p>
+      <div class="field">
+        <label for="intakeEndpoint">Form endpoint (POST)</label>
+        <div class="flex gap-2">
+          <input id="intakeEndpoint" class="flex-1 font-mono text-xs" readonly value={endpointUrl} />
+          <button type="button" class="btn btn-secondary" data-copy-target="intakeEndpoint">Copy</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="intakeSnippet">Ready-made form (paste into an HTML / code block on your site)</label>
+        <textarea id="intakeSnippet" readonly rows="14" class="font-mono text-xs">{snippet}</textarea>
+        <div>
+          <button type="button" class="btn btn-secondary" data-copy-target="intakeSnippet">Copy form code</button>
+        </div>
+      </div>
+      <ul class="list-disc space-y-1 pl-5 text-[var(--color-ink-muted)]">
+        <li>
+          Already have a form? Keep it — just set its action to the endpoint. Common field names
+          (<code>name</code>, <code>email</code>, <code>phone</code>, <code>wedding_date</code>,
+          <code>venue</code>, <code>message</code>, <code>how_did_you_hear</code>) are recognized,
+          and any extra questions are saved with the inquiry.
+        </li>
+        <li>
+          Using Squarespace, Wix, or a form builder that can't change its action? Send submissions
+          to the same endpoint as JSON with Zapier or Make.
+        </li>
+        <li>
+          The <code>redirect</code> field sends people back to a thank-you page on
+          {website ? ` ${new URL(website).hostname}` : " your website (set your website URL in Settings to lock this down)"}.
+        </li>
+      </ul>
+    </div>
+  </details>
+</AppLayout>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-target]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const target = document.getElementById(button.dataset.copyTarget ?? "") as
+        | HTMLInputElement
+        | HTMLTextAreaElement
+        | null;
+      if (!target) return;
+      try {
+        await navigator.clipboard.writeText(target.value);
+      } catch {
+        target.select();
+        document.execCommand("copy");
+      }
+      const original = button.textContent;
+      button.textContent = "Copied!";
+      setTimeout(() => (button.textContent = original), 1500);
+    });
+  });
+</script>

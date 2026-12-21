@@ -1,6 +1,7 @@
 import { and, eq, ne } from "drizzle-orm";
 import type { Db } from "../db";
 import { jobs, payments } from "../db/schema";
+import { markInquiriesBookedForJob } from "./inquiries";
 
 export async function completePayment(
   db: Db,
@@ -58,6 +59,7 @@ export async function completePayment(
           ne(jobs.status, "completed"),
         ),
       );
+    await markInquiriesBookedForJob(db, payment.jobId);
   }
 
   return payment.job;

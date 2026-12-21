@@ -1,5 +1,8 @@
 import type { APIRoute } from "astro";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import type { Db } from "../../../db";
+import { inquiries } from "../../../db/schema";
 import {
   createJobFromPackage,
   createJobFromProposalTemplate,
@@ -22,7 +25,21 @@ const createJobSchema = z.object({
   notes: z.string().trim().max(5_000).optional(),
   eventDateRaw: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   override: z.string().trim().max(20).optional(),
+  inquiryId: z.string().trim().max(64).optional(),
 });
+
+async function linkInquiry(
+  db: Db,
+  workspaceId: string,
+  inquiryId: string | undefined,
+  jobId: string,
+) {
+  if (!inquiryId) return;
+  await db
+    .update(inquiries)
+    .set({ jobId, updatedAt: new Date() })
+    .where(and(eq(inquiries.id, inquiryId), eq(inquiries.workspaceId, workspaceId)));
+}
 
 export const POST: APIRoute = async (context) => {
   const { user, workspace, db } = await requirePhotographer(context);
@@ -45,6 +62,7 @@ export const POST: APIRoute = async (context) => {
     notes: String(form.get("notes") ?? "").trim() || undefined,
     eventDateRaw: String(form.get("eventDate") ?? "").trim(),
     override: String(form.get("packageTotalDollars") ?? "").trim() || undefined,
+    inquiryId: String(form.get("inquiryId") ?? "").trim() || undefined,
   });
 
   if (!parsed.success) {
@@ -68,6 +86,7 @@ export const POST: APIRoute = async (context) => {
     notes,
     eventDateRaw,
     override,
+    inquiryId,
   } = parsed.data;
 
   const eventDate = new Date(`${eventDateRaw}T12:00:00Z`);
@@ -92,6 +111,7 @@ export const POST: APIRoute = async (context) => {
         notes,
         eventDate,
       });
+      await linkInquiry(db, workspace.id, inquiryId, jobId);
       return context.redirect(`/app/jobs/${encodeURIComponent(jobId)}`);
     }
 
@@ -121,6 +141,7 @@ export const POST: APIRoute = async (context) => {
       eventDate,
       packageTotalCents,
     });
+    await linkInquiry(db, workspace.id, inquiryId, jobId);
     return context.redirect(`/app/jobs/${encodeURIComponent(jobId)}`);
   } catch (error) {
     console.error("Failed to create job", error);

@@ -1,7 +1,8 @@
 ---
 import { and, eq, ne } from "drizzle-orm";
 import AppLayout from "../../layouts/AppLayout.astro";
-import { jobs, payments } from "../../db/schema";
+import { inquiries, jobs, payments } from "../../db/schema";
+import { inquirySourceLabel, isInquiryBooked } from "../../lib/inquiries";
 import { formatCents } from "../../lib/money";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 
@@ -78,11 +79,213 @@ for (let i = -2; i <= 5; i++) {
 const maxValue = Math.max(1, ...chart.flatMap((b) => [b.received, b.expected]));
 const totalReceived = allPayments.reduce((s, p) => s + p.amountCents, 0);
 const totalExpected = chart.reduce((s, b) => s + b.expected, 0);
+
+// --- Inquiries ---
+const RANGES = [
+  { key: "30", label: "30 days", days: 30 },
+  { key: "90", label: "90 days", days: 90 },
+  { key: "365", label: "12 months", days: 365 },
+  { key: "all", label: "All time", days: null },
+] as const;
+const activeRange = RANGES.find((r) => r.key === Astro.url.searchParams.get("range")) ?? RANGES[2];
+const rangeStart = activeRange.days ? new Date(now.getTime() - activeRange.days * 86_400_000) : null;
+
+const allInquiries = (
+  await db.query.inquiries.findMany({
+    where: and(eq(inquiries.workspaceId, workspace.id), ne(inquiries.status, "spam")),
+    with: { job: { columns: { status: true, packageTotalCents: true } } },
+  })
+).map((inq) => ({ ...inq, isBooked: isInquiryBooked(inq) }));
+const rangeInquiries = rangeStart
+  ? allInquiries.filter((i) => i.createdAt >= rangeStart)
+  : allInquiries;
+
+const inquiryTotal = rangeInquiries.length;
+const repliedCount = rangeInquiries.filter((i) => i.repliedAt).length;
+const callCount = rangeInquiries.filter(
+  (i) => i.callBookedAt || i.status === "call_booked" || i.isBooked,
+).length;
+const bookedInquiries = rangeInquiries.filter((i) => i.isBooked);
+const bookedRevenue = bookedInquiries.reduce((s, i) => s + (i.job?.packageTotalCents ?? 0), 0);
+const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "—");
+
+const responseHours = rangeInquiries
+  .filter((i) => i.repliedAt)
+  .map((i) => (i.repliedAt!.getTime() - i.createdAt.getTime()) / 3_600_000)
+  .sort((a, b) => a - b);
+const medianResponse = responseHours.length
+  ? responseHours[Math.floor(responseHours.length / 2)]!
+  : null;
+const formatHours = (h: number) =>
+  h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${h.toFixed(1)} hrs` : `${Math.round(h / 24)} days`;
+
+const bySource = new Map<string, { total: number; calls: number; booked: number; revenue: number }>();
+for (const inq of rangeInquiries) {
+  const row = bySource.get(inq.source) ?? { total: 0, calls: 0, booked: 0, revenue: 0 };
+  row.total += 1;
+  if (inq.callBookedAt || inq.status === "call_booked" || inq.isBooked) row.calls += 1;
+  if (inq.isBooked) {
+    row.booked += 1;
+    row.revenue += inq.job?.packageTotalCents ?? 0;
+  }
+  bySource.set(inq.source, row);
+}
+const sourceRows = [...bySource.entries()]
+  .map(([source, row]) => ({ source, ...row }))
+  .sort((a, b) => b.total - a.total || b.booked - a.booked);
+const maxSourceTotal = Math.max(1, ...sourceRows.map((r) => r.total));
+
+const inquiryMonths: { key: string; label: string; total: number; booked: number }[] = [];
+for (let i = -11; i <= 0; i++) {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1));
+  inquiryMonths.push({
+    key: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
+    label: d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }),
+    total: 0,
+    booked: 0,
+  });
+}
+for (const inq of allInquiries) {
+  const key = `${inq.createdAt.getUTCFullYear()}-${String(inq.createdAt.getUTCMonth() + 1).padStart(2, "0")}`;
+  const bucket = inquiryMonths.find((m) => m.key === key);
+  if (!bucket) continue;
+  bucket.total += 1;
+  if (inq.isBooked) bucket.booked += 1;
+}
+const maxMonthTotal = Math.max(1, ...inquiryMonths.map((m) => m.total));
 ---
 
 <AppLayout title="Reports" workspaceName={workspace.businessName ?? workspace.name}>
+  <section id="inquiries" class="mb-12">
+    <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 class="font-display text-3xl font-semibold tracking-tight">Inquiries</h1>
+        <p class="mt-1 text-[var(--color-ink-muted)]">
+          How many leads you get, where they come from, and how many book.
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        {
+          RANGES.map((r) => (
+            <a
+              href={`/app/reports?range=${r.key}#inquiries`}
+              class:list={[
+                "rounded-lg px-3 py-1.5 text-sm font-semibold",
+                activeRange.key === r.key
+                  ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                  : "border border-[var(--color-line)] bg-white/80 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+              ]}
+            >
+              {r.label}
+            </a>
+          ))
+        }
+      </div>
+    </div>
+
+    <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div class="panel">
+        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Inquiries</p>
+        <p class="mt-2 font-display text-3xl font-semibold">{inquiryTotal}</p>
+      </div>
+      <div class="panel">
+        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Median reply time</p>
+        <p class="mt-2 font-display text-3xl font-semibold">
+          {medianResponse == null ? "—" : formatHours(medianResponse)}
+        </p>
+        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">{pct(repliedCount, inquiryTotal)} replied</p>
+      </div>
+      <div class="panel">
+        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Calls booked</p>
+        <p class="mt-2 font-display text-3xl font-semibold">{callCount}</p>
+        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">{pct(callCount, inquiryTotal)} of inquiries</p>
+      </div>
+      <div class="panel">
+        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked</p>
+        <p class="mt-2 font-display text-3xl font-semibold">{bookedInquiries.length}</p>
+        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">{pct(bookedInquiries.length, inquiryTotal)} conversion</p>
+      </div>
+      <div class="panel">
+        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked value</p>
+        <p class="mt-2 font-display text-3xl font-semibold">{formatCents(bookedRevenue)}</p>
+      </div>
+    </div>
+
+    <div class="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+      <section class="panel">
+        <h2 class="mb-3 text-lg font-semibold">By source</h2>
+        {
+          sourceRows.length === 0 ? (
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              No inquiries in this period yet. <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/app/inquiries">Connect your website form</a> to start tracking.
+            </p>
+          ) : (
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="text-left text-xs uppercase tracking-wide text-[var(--color-ink-muted)]">
+                  <th class="pb-2 font-semibold">Source</th>
+                  <th class="pb-2 text-right font-semibold">Inquiries</th>
+                  <th class="pb-2 text-right font-semibold">Calls</th>
+                  <th class="pb-2 text-right font-semibold">Booked</th>
+                  <th class="pb-2 text-right font-semibold">Rate</th>
+                  <th class="pb-2 text-right font-semibold">Value</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--color-line)]">
+                {sourceRows.map((row) => (
+                  <tr>
+                    <td class="py-2 pr-2">
+                      <p class="font-semibold">{inquirySourceLabel(row.source)}</p>
+                      <div class="mt-1 h-1.5 rounded-full bg-black/5">
+                        <div
+                          class="h-1.5 rounded-full bg-[var(--color-accent)]"
+                          style={`width: ${(row.total / maxSourceTotal) * 100}%`}
+                        />
+                      </div>
+                    </td>
+                    <td class="py-2 text-right tabular-nums">{row.total}</td>
+                    <td class="py-2 text-right tabular-nums">{row.calls}</td>
+                    <td class="py-2 text-right tabular-nums">{row.booked}</td>
+                    <td class="py-2 text-right tabular-nums">{pct(row.booked, row.total)}</td>
+                    <td class="py-2 text-right tabular-nums">{formatCents(row.revenue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        }
+      </section>
+
+      <section class="panel">
+        <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 class="text-lg font-semibold">Last 12 months</h2>
+          <div class="flex gap-3 text-xs font-semibold">
+            <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-stone-300"></span> Inquiries</span>
+            <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-[var(--color-accent)]"></span> Booked</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-12 items-end gap-1.5" style="height: 11rem">
+          {
+            inquiryMonths.map((m) => (
+              <div class="flex h-full flex-col justify-end gap-1">
+                <div class="relative flex flex-1 items-end justify-center" title={`${m.label}: ${m.total} inquiries, ${m.booked} booked`}>
+                  <div class="w-full rounded-t bg-stone-300" style={`height: ${(m.total / maxMonthTotal) * 100}%`} />
+                  <div
+                    class="absolute bottom-0 w-full rounded-t bg-[var(--color-accent)]"
+                    style={`height: ${(m.booked / maxMonthTotal) * 100}%`}
+                  />
+                </div>
+                <div class="text-center text-[0.65rem] font-semibold text-[var(--color-ink-muted)]">{m.label}</div>
+              </div>
+            ))
+          }
+        </div>
+      </section>
+    </div>
+  </section>
+
   <div class="mb-8">
-    <h1 class="font-display text-3xl font-semibold tracking-tight">Income</h1>
+    <h2 class="font-display text-3xl font-semibold tracking-tight">Income</h2>
     <p class="mt-1 text-[var(--color-ink-muted)]">
       Cash received vs expected from booked and open jobs.
     </p>

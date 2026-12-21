@@ -47,7 +47,11 @@ export type TemplateVarKey =
   | "galleryPassword"
   | "galleryDownloadPin"
   | "galleryExpiresAt"
-  | "galleryMessage";
+  | "galleryMessage"
+  | "eventType"
+  | "availabilityNote"
+  | "callTimes"
+  | "callLink";
 
 export type TemplateVars = Record<TemplateVarKey, string>;
 
@@ -203,6 +207,30 @@ export const TEMPLATE_MERGE_FIELDS: readonly MergeFieldMeta[] = [
     label: "Gallery note",
     example: "It was such a joy capturing your day!",
   },
+  {
+    key: "eventType",
+    token: "{{eventType}}",
+    label: "Inquiry type",
+    example: "wedding",
+  },
+  {
+    key: "availabilityNote",
+    token: "{{availabilityNote}}",
+    label: "Date availability (inquiry)",
+    example: "Great news — Saturday, October 17, 2026 is currently open on my calendar!",
+  },
+  {
+    key: "callTimes",
+    token: "{{callTimes}}",
+    label: "Call times (inquiry)",
+    example: "• Tue, Dec 22 · 5:30 – 6:00 PM",
+  },
+  {
+    key: "callLink",
+    token: "{{callLink}}",
+    label: "Pick-a-time link (inquiry)",
+    example: "https://studio.example/book/invite/sample",
+  },
 ] as const;
 
 export function buildSampleTemplateVars(
@@ -241,6 +269,12 @@ export function buildSampleTemplateVars(
     galleryDownloadPin: "4821",
     galleryExpiresAt: "April 17, 2027",
     galleryMessage: "It was such a joy capturing your day!",
+    eventType: "wedding",
+    availabilityNote:
+      "Great news — Saturday, October 17, 2026 is currently open on my calendar!",
+    callTimes:
+      "• Tue, Dec 22 · 5:30 – 6:00 PM\n• Wed, Dec 23 · 7:00 – 7:30 PM\n• Mon, Dec 28 · 6:00 – 6:30 PM",
+    callLink: "https://studio.example/book/invite/sample",
   };
 }
 
@@ -286,6 +320,13 @@ export const TRIGGER_OPTIONS: readonly TriggerMeta[] = [
     value: "manual",
     label: "Draft / manual only",
     description: "Saved in your template library without an automatic cron schedule.",
+    needsOffsetDays: false,
+  },
+  {
+    value: "inquiry_reply",
+    label: "New inquiry reply",
+    description:
+      "Starting draft for replying to a new inquiry. Never sends on its own — you review and send each reply.",
     needsOffsetDays: false,
   },
 ] as const;
@@ -360,6 +401,26 @@ export const SYSTEM_TEMPLATE_DEFAULTS: readonly SystemTemplateDefault[] = [
     offsetDays: null,
     subject: null,
     body: "{{studioName}}: Your final gallery for {{jobTitle}} is ready! View it here: {{portalUrl}}",
+    ctaLabel: null,
+  },
+  {
+    systemKey: "inquiry_reply:email",
+    name: "New inquiry reply (Email)",
+    channel: "email",
+    trigger: "inquiry_reply",
+    offsetDays: null,
+    subject: "Thanks for reaching out, {{clientFirstName}}!",
+    body: "Hi {{clientFirstName}},\n\nThank you so much for reaching out — I'm so glad you found me! {{availabilityNote}}\n\nI'd love to hop on a quick call to hear more about your plans and answer any questions. Here are a few times I'm free — just tap one to lock it in:\n\n{{callTimes}}\n\nIf none of those work, no worries — just reply here and we'll find another time.\n\nTalk soon,\n{{photographerName}}\n{{studioName}}",
+    ctaLabel: null,
+  },
+  {
+    systemKey: "inquiry_reply:sms",
+    name: "New inquiry follow-up (SMS)",
+    channel: "sms",
+    trigger: "inquiry_reply",
+    offsetDays: null,
+    subject: null,
+    body: "Hi {{clientFirstName}}! It's {{photographerName}} with {{studioName}} — thanks so much for reaching out! I just emailed you a few times to chat. Grab whichever works best here: {{callLink}}",
     ctaLabel: null,
   },
 ] as const;
@@ -440,6 +501,8 @@ export function describeTrigger(
     }
     case "manual":
       return "Draft / manual only";
+    case "inquiry_reply":
+      return "Inquiry reply draft (review & send)";
   }
 }
 
@@ -564,6 +627,10 @@ export function buildJobTemplateVars(opts: {
       ? formatDate(opts.gallery.expiresAt, false)
       : "",
     galleryMessage: opts.gallery?.message ?? "",
+    eventType: "",
+    availabilityNote: "",
+    callTimes: "",
+    callLink: "",
   };
 }
 
@@ -577,6 +644,7 @@ const rawTemplateFormSchema = z.object({
     "before_event",
     "after_event",
     "manual",
+    "inquiry_reply",
   ]),
   offsetDays: z.string().trim().optional().default(""),
   subject: z.string().trim().max(200).optional().default(""),

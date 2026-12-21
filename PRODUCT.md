@@ -20,12 +20,13 @@ A **package** sets price and payment rules. Creating a job copies those rules on
 
 ## Core workflow
 
-1. Create a lead/job from a package when they’re ready for a proposal
-2. Share the client portal link — contract sign + PayPal
-3. Photographer counter-signs
-4. Booking/retainer payment marks the date booked on the calendar
-5. Cron emails questionnaire + final payment reminders from package rules
-6. Dashboard calendar + income received vs expected
+1. Website contact form submissions land in **Inquiries** with the requested date checked against your calendar and a reply drafted with 3 open call times; review, tweak, and send the email + follow-up text (lead source and booking conversion show up in Reports)
+2. Create a lead/job from a package when they’re ready for a proposal
+3. Share the client portal link — contract sign + PayPal
+4. Photographer counter-signs
+5. Booking/retainer payment marks the date booked on the calendar
+6. Cron emails questionnaire + final payment reminders from package rules
+7. Dashboard calendar + income received vs expected
 
 ## Non-goals (for now)
 
