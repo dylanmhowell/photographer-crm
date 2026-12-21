@@ -1,0 +1,588 @@
+---
+import { and, desc, eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { callSlotInvites, inquiries, jobs, type InquiryDateCheck } from "../../../db/schema";
+import {
+  CALL_LINK_TOKEN,
+  CALL_TIMES_TOKEN,
+  DATE_CHECK_META,
+  INQUIRY_SOURCES,
+  INQUIRY_STATUS_META,
+  checkInquiryDate,
+  formatInquiryDate,
+  formatSlotLabel,
+  inquirySourceLabel,
+  isInquiryBooked,
+  pickInquiryTemplates,
+  smsDeepLink,
+  suggestCallSlots,
+} from "../../../lib/inquiries";
+import { resolveNotice } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { isTwilioConfigured } from "../../../lib/sms";
+import { formatFullDateTimeInTz } from "../../../lib/solar";
+import { statusLabel } from "../../../lib/status";
+import { listWorkspaceTemplates } from "../../../lib/templates";
+import { formatStudioDateTime } from "../../../lib/tracking";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace, env } = auth;
+const id = Astro.params.id!;
+const inquiry = await db.query.inquiries.findFirst({
+  where: and(eq(inquiries.id, id), eq(inquiries.workspaceId, workspace.id)),
+  with: {
+    client: true,
+    job: true,
+    callSlotInvites: {
+      orderBy: [desc(callSlotInvites.createdAt)],
+      limit: 3,
+      with: { booking: true },
+    },
+  },
+});
+if (!inquiry) return Astro.redirect("/app/inquiries");
+
+const timeZone = workspace.timezone || "America/Denver";
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const twilioReady = isTwilioConfigured(env);
+const resendReady = Boolean(env.RESEND_API_KEY);
+const booked = isInquiryBooked(inquiry);
+const statusMeta = booked ? INQUIRY_STATUS_META.booked : INQUIRY_STATUS_META[inquiry.status];
+
+const [liveCheck, slotInfo, templates, clientJobs] = await Promise.all([
+  checkInquiryDate({ db, env, workspace, dateKey: inquiry.eventDate }).catch(
+    (): InquiryDateCheck | null => inquiry.dateCheck,
+  ),
+  suggestCallSlots({ db, env, workspace }),
+  listWorkspaceTemplates(db, workspace.id),
+  inquiry.clientId
+    ? db.query.jobs.findMany({
+        where: and(eq(jobs.workspaceId, workspace.id), eq(jobs.clientId, inquiry.clientId)),
+        columns: { id: true, title: true, status: true },
+        orderBy: [desc(jobs.createdAt)],
+      })
+    : Promise.resolve([]),
+]);
+
+const dateCheck = liveCheck ?? { status: "unknown" as const, details: [], checkedAt: "" };
+const dateMeta = DATE_CHECK_META[dateCheck.status];
+const dateLabel = formatInquiryDate(inquiry.eventDate);
+const dateBannerClass =
+  dateCheck.status === "available"
+    ? "border-teal-200 bg-teal-50 text-teal-950"
+    : dateCheck.status === "booked"
+      ? "border-rose-200 bg-rose-50 text-rose-950"
+      : dateCheck.status === "unknown"
+        ? "border-[var(--color-line)] bg-white text-[var(--color-ink)]"
+        : "border-amber-200 bg-amber-50 text-amber-950";
+const dateHeadline =
+  dateCheck.status === "available"
+    ? `${dateLabel} is open on your calendar.`
+    : dateCheck.status === "tentative"
+      ? `${dateLabel} is open, but you have other proposals out for that day.`
+      : dateCheck.status === "conflict"
+        ? `${dateLabel} has something on your calendar. Double-check before promising it.`
+        : dateCheck.status === "booked"
+          ? `You're already booked on ${dateLabel}. The draft says so kindly.`
+          : inquiry.eventDateText
+            ? `They wrote “${inquiry.eventDateText}”, which isn't a specific date, so nothing was checked.`
+            : "No event date was given.";
+
+const { emailOptions } = pickInquiryTemplates(templates, inquiry.draftTemplateId);
+const draftStarts = new Set((inquiry.draftSlots ?? []).map((s) => new Date(s.startsAt).toISOString()));
+const candidateStarts = new Set(slotInfo.candidates.map((c) => new Date(c.startsAt).toISOString()));
+let checkedStarts = new Set([...draftStarts].filter((s) => candidateStarts.has(s)));
+const staleCount = (inquiry.draftSlots ?? []).filter(
+  (s) => new Date(s.startsAt).getTime() > Date.now() && !candidateStarts.has(new Date(s.startsAt).toISOString()),
+).length;
+if (checkedStarts.size === 0) {
+  checkedStarts = new Set(slotInfo.suggested.map((s) => new Date(s.startsAt).toISOString()));
+}
+
+const candidatesByDay = new Map<string, typeof slotInfo.candidates>();
+for (const c of slotInfo.candidates) {
+  const list = candidatesByDay.get(c.dateKey) ?? [];
+  list.push(c);
+  candidatesByDay.set(c.dateKey, list);
+}
+
+const latestInvite = inquiry.callSlotInvites[0] ?? null;
+const smsText = inquiry.smsBody;
+const smsLink = smsText ? smsDeepLink(inquiry.phone, smsText) : null;
+const smsPending = Boolean(smsText) && !inquiry.smsFollowUpSentAt;
+const hasPhone = Boolean(inquiry.phone?.trim());
+const defaultSmsTiming = hasPhone && inquiry.draftSmsBody ? "now" : "none";
+
+const detailRows = [
+  { label: "Email", value: inquiry.email, href: `mailto:${inquiry.email}` },
+  inquiry.phone ? { label: "Phone", value: inquiry.phone, href: `tel:${inquiry.phone}` } : null,
+  inquiry.client?.secondaryName ? { label: "Partner", value: inquiry.client.secondaryName } : null,
+  inquiry.eventType ? { label: "Type", value: inquiry.eventType } : null,
+  {
+    label: "Date",
+    value: dateLabel ?? inquiry.eventDateText ?? "Not provided",
+  },
+  inquiry.location ? { label: "Location", value: inquiry.location } : null,
+].filter(Boolean) as { label: string; value: string; href?: string }[];
+
+const attributionRows = [
+  inquiry.sourceDetail ? ["Detail", inquiry.sourceDetail] : null,
+  inquiry.utmSource ? ["utm_source", inquiry.utmSource] : null,
+  inquiry.utmMedium ? ["utm_medium", inquiry.utmMedium] : null,
+  inquiry.utmCampaign ? ["utm_campaign", inquiry.utmCampaign] : null,
+  inquiry.referrer ? ["Referrer", inquiry.referrer] : null,
+  inquiry.landingPage ? ["Landing page", inquiry.landingPage] : null,
+].filter(Boolean) as [string, string][];
+---
+
+<AppLayout title={`Inquiry · ${inquiry.name}`} workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/inquiries">← Inquiries</a>
+      <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">{inquiry.name}</h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        {inquiry.eventType ? `${inquiry.eventType} inquiry` : "Inquiry"} · received{" "}
+        {formatStudioDateTime(inquiry.createdAt, timeZone)} via {inquirySourceLabel(inquiry.source)}
+        {inquiry.intakeMethod === "manual" ? " (added manually)" : " (website form)"}
+      </p>
+    </div>
+    <span class:list={["status-pill", statusMeta.className]}>{statusMeta.label}</span>
+  </div>
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+
+  <div class="grid gap-4 lg:grid-cols-[1.45fr_1fr]">
+    <div class="space-y-4">
+      <section class:list={["rounded-2xl border p-4", dateBannerClass]}>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="font-semibold">{dateHeadline}</p>
+          <span class:list={["status-pill", dateMeta.className]}>{dateMeta.label}</span>
+        </div>
+        {
+          dateCheck.details.length > 0 && (
+            <ul class="mt-2 list-disc space-y-0.5 pl-5 text-sm opacity-90">
+              {dateCheck.details.map((d) => <li>{d}</li>)}
+            </ul>
+          )
+        }
+      </section>
+
+      <section id="reply" class="panel space-y-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 class="text-lg font-semibold">Reply</h2>
+          {
+            !resendReady && (
+              <span class="status-pill bg-amber-100 text-amber-900">Resend not set: emails are logged only</span>
+            )
+          }
+        </div>
+
+        {
+          inquiry.repliedAt && (
+            <div class="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+              <p class="font-semibold">Replied {formatStudioDateTime(inquiry.repliedAt, timeZone)}</p>
+              {latestInvite && (
+                <p class="mt-0.5">
+                  {latestInvite.booking
+                    ? `Call booked for ${formatFullDateTimeInTz(latestInvite.booking.startsAt, timeZone)}.`
+                    : `Waiting for them to pick one of ${latestInvite.slots.length} time${latestInvite.slots.length === 1 ? "" : "s"}.`}{" "}
+                  <a
+                    class="font-semibold underline"
+                    href={`/book/invite/${encodeURIComponent(latestInvite.token)}`}
+                    target="_blank"
+                    rel="noopener"
+                  >
+                    View their pick-a-time page
+                  </a>
+                </p>
+              )}
+            </div>
+          )
+        }
+
+        <details open={!inquiry.repliedAt}>
+          <summary
+            class:list={[
+              "cursor-pointer text-sm font-semibold text-[var(--color-accent)]",
+              !inquiry.repliedAt && "hidden",
+            ]}
+          >
+            Send another reply with new times
+          </summary>
+
+          {
+            emailOptions.length > 1 && (
+              <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`} class="mt-3 flex flex-wrap items-end gap-2">
+                <input type="hidden" name="action" value="regenerate" />
+                <div class="field min-w-[14rem] flex-1">
+                  <label for="templateId">Start from template</label>
+                  <select id="templateId" name="templateId">
+                    {emailOptions.map((t) => (
+                      <option value={t.id} selected={t.id === inquiry.draftTemplateId}>{t.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <button class="btn btn-secondary" type="submit">Rebuild draft</button>
+              </form>
+            )
+          }
+
+          <form
+            id="replyForm"
+            method="POST"
+            action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`}
+            class="mt-3 grid gap-4"
+          >
+            <div class="field">
+              <label for="subject">Subject</label>
+              <input id="subject" name="subject" maxlength="200" required value={inquiry.draftSubject ?? ""} />
+            </div>
+
+            <div class="field">
+              <label for="body">Email to {inquiry.email}</label>
+              <textarea id="body" name="body" rows="14" required>{inquiry.draftBody ?? ""}</textarea>
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                <code>{CALL_TIMES_TOKEN}</code> on its own line becomes one-tap booking buttons for the
+                times you pick below. <code>{CALL_LINK_TOKEN}</code> becomes the pick-a-time link.
+                Your logo, colors, and signature footer are added automatically.
+              </p>
+            </div>
+
+            <fieldset class="space-y-2">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <legend class="text-sm font-semibold text-[var(--color-ink-muted)]">
+                  Call times to offer ({timeZone})
+                </legend>
+                <span id="slotCounter" class="text-xs font-semibold text-[var(--color-ink-muted)]">
+                  {checkedStarts.size} of 3 selected
+                </span>
+              </div>
+              {staleCount > 0 && (
+                <p class="text-xs text-amber-800">
+                  {staleCount} of the originally suggested time{staleCount === 1 ? " is" : "s are"} no
+                  longer open, so the next best times are selected instead.
+                </p>
+              )}
+              {slotInfo.candidates.length === 0 ? (
+                <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  No open call times in the next two weeks. Adjust your call hours in{" "}
+                  <a class="font-semibold underline" href="/app/scheduling">Scheduling</a>.
+                </p>
+              ) : (
+                <div class="max-h-64 space-y-2 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-white p-2.5">
+                  {[...candidatesByDay.entries()].map(([, daySlots]) => (
+                    <div>
+                      <p class="px-1.5 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                        {daySlots[0]!.label.split(" · ")[0]}
+                      </p>
+                      <div class="flex flex-wrap gap-1.5">
+                        {daySlots.map((slot) => (
+                          <label class="flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--color-line)] px-2 py-1 text-xs has-[:checked]:border-[var(--color-accent)] has-[:checked]:bg-teal-50 has-[:checked]:font-semibold">
+                            <input
+                              type="checkbox"
+                              name="slot"
+                              value={slot.value}
+                              checked={checkedStarts.has(new Date(slot.startsAt).toISOString())}
+                              data-slot-checkbox
+                              class="accent-[var(--color-accent)]"
+                            />
+                            {slot.label.split(" · ")[1]}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+
+            <fieldset class="space-y-2 rounded-xl border border-[var(--color-line)] bg-white/70 p-3.5">
+              <legend class="px-1 text-sm font-semibold text-[var(--color-ink-muted)]">Follow-up text</legend>
+              {hasPhone ? (
+                <>
+                  <div class="field">
+                    <div class="flex items-baseline justify-between gap-2">
+                      <label for="smsBody">Text to {inquiry.phone}</label>
+                      <span id="smsCounter" class="text-xs text-[var(--color-ink-muted)]"></span>
+                    </div>
+                    <textarea id="smsBody" name="smsBody" rows="3" maxlength="1600">{inquiry.draftSmsBody ?? ""}</textarea>
+                  </div>
+                  <div class="flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+                    <label class="flex items-center gap-1.5">
+                      <input type="radio" name="smsTiming" value="now" checked={defaultSmsTiming === "now"} class="accent-[var(--color-accent)]" />
+                      Right after the email
+                    </label>
+                    <label class="flex items-center gap-1.5">
+                      <input type="radio" name="smsTiming" value="next_day" class="accent-[var(--color-accent)]" />
+                      Tomorrow if they haven't booked a call
+                    </label>
+                    <label class="flex items-center gap-1.5">
+                      <input type="radio" name="smsTiming" value="none" checked={defaultSmsTiming === "none"} class="accent-[var(--color-accent)]" />
+                      Don't text
+                    </label>
+                  </div>
+                  {!twilioReady && (
+                    <p class="text-xs text-[var(--color-ink-muted)]">
+                      Twilio isn't configured, so after sending you'll get a one-tap “Text from my
+                      phone” button with this message ready to go.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p class="text-sm text-[var(--color-ink-muted)]">
+                  No phone number on this inquiry, so there's no follow-up text. Add a phone field to
+                  your form to enable it.
+                </p>
+              )}
+            </fieldset>
+
+            <div class="flex flex-wrap items-center gap-3">
+              <button class="btn btn-primary" type="submit" name="action" value="send">
+                {hasPhone ? "Send email + text" : "Send email"}
+              </button>
+              <button class="btn btn-secondary" type="submit" name="action" value="save_draft" formnovalidate>
+                Save draft
+              </button>
+            </div>
+          </form>
+        </details>
+      </section>
+    </div>
+
+    <div class="space-y-4">
+      <section class="panel space-y-3">
+        <h2 class="text-lg font-semibold">Details</h2>
+        <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-sm">
+          {
+            detailRows.map((row) => (
+              <>
+                <dt class="font-semibold text-[var(--color-ink-muted)]">{row.label}</dt>
+                <dd class="min-w-0 break-words">
+                  {row.href ? <a class="hover:underline" href={row.href}>{row.value}</a> : row.value}
+                </dd>
+              </>
+            ))
+          }
+        </dl>
+        {
+          inquiry.message && (
+            <p class="whitespace-pre-wrap rounded-lg border border-[var(--color-line)] bg-white p-3 text-sm">
+              {inquiry.message}
+            </p>
+          )
+        }
+        {
+          inquiry.client && (
+            <a class="text-sm font-semibold text-[var(--color-accent)] hover:underline" href={`/app/clients/${inquiry.client.id}`}>
+              Open client record →
+            </a>
+          )
+        }
+      </section>
+
+      {
+        smsText && (
+          <section class="panel space-y-2 text-sm">
+            <h2 class="text-lg font-semibold">Follow-up text</h2>
+            {inquiry.smsFollowUpSentAt ? (
+              <p class="text-teal-900">Sent {formatStudioDateTime(inquiry.smsFollowUpSentAt, timeZone)}.</p>
+            ) : inquiry.smsFollowUpDueAt ? (
+              <p>
+                Scheduled for about {formatStudioDateTime(inquiry.smsFollowUpDueAt, timeZone)}. It's skipped
+                automatically if they book a call first.
+              </p>
+            ) : (
+              <p>Not sent yet.</p>
+            )}
+            <p class="whitespace-pre-wrap rounded-lg border border-[var(--color-line)] bg-white p-2.5 text-[var(--color-ink-muted)]">
+              {smsText}
+            </p>
+            {smsPending && (
+              <div class="flex flex-wrap gap-2">
+                {smsLink && (
+                  <a class="btn btn-primary !py-1.5 text-sm" href={smsLink}>Text from my phone</a>
+                )}
+                <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`}>
+                  <input type="hidden" name="action" value="sms_sent_manually" />
+                  <button class="btn btn-secondary !py-1.5 text-sm" type="submit">Mark as texted</button>
+                </form>
+                {inquiry.smsFollowUpDueAt && (
+                  <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`}>
+                    <input type="hidden" name="action" value="cancel_sms" />
+                    <button class="btn btn-secondary !py-1.5 text-sm" type="submit">Cancel scheduled text</button>
+                  </form>
+                )}
+              </div>
+            )}
+          </section>
+        )
+      }
+
+      <section class="panel space-y-3 text-sm">
+        <h2 class="text-lg font-semibold">Next steps</h2>
+        {
+          inquiry.job ? (
+            <p>
+              Proposal:{" "}
+              <a class="font-semibold text-[var(--color-accent)] hover:underline" href={`/app/jobs/${inquiry.job.id}`}>
+                {inquiry.job.title}
+              </a>{" "}
+              ({statusLabel(inquiry.job.status)})
+            </p>
+          ) : (
+            <a class="btn btn-primary w-full" href={`/app/jobs/new?inquiryId=${encodeURIComponent(inquiry.id)}`}>
+              Create proposal from this inquiry
+            </a>
+          )
+        }
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          The inquiry is marked booked automatically when its proposal's retainer is paid.
+        </p>
+
+        <div class="flex flex-wrap gap-2 border-t border-[var(--color-line)] pt-3">
+          {
+            !booked && (
+              <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`}>
+                <input type="hidden" name="action" value="status" />
+                <input type="hidden" name="status" value="booked" />
+                <button class="btn btn-secondary !py-1.5 text-sm" type="submit">Mark booked</button>
+              </form>
+            )
+          }
+          {
+            (inquiry.status === "lost" || inquiry.status === "spam" || inquiry.status === "booked") ? (
+              <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`}>
+                <input type="hidden" name="action" value="status" />
+                <input type="hidden" name="status" value={inquiry.repliedAt ? "replied" : "new"} />
+                <button class="btn btn-secondary !py-1.5 text-sm" type="submit">Reopen</button>
+              </form>
+            ) : (
+              <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`}>
+                <input type="hidden" name="action" value="status" />
+                <input type="hidden" name="status" value="spam" />
+                <button class="btn btn-secondary !py-1.5 text-sm" type="submit">Spam</button>
+              </form>
+            )
+          }
+        </div>
+
+        {
+          inquiry.status !== "lost" && !booked && (
+            <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`} class="flex gap-2">
+              <input type="hidden" name="action" value="status" />
+              <input type="hidden" name="status" value="lost" />
+              <input
+                name="lostReason"
+                maxlength="300"
+                placeholder="Lost reason (budget, date taken…)"
+                class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-sm"
+              />
+              <button class="btn btn-secondary !py-1.5 text-sm" type="submit">Mark lost</button>
+            </form>
+          )
+        }
+        {
+          inquiry.status === "lost" && inquiry.lostReason && (
+            <p class="text-[var(--color-ink-muted)]">Lost: {inquiry.lostReason}</p>
+          )
+        }
+      </section>
+
+      <details class="panel text-sm">
+        <summary class="cursor-pointer text-lg font-semibold">Source &amp; tracking</summary>
+        {
+          attributionRows.length > 0 && (
+            <dl class="mt-3 grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1 text-xs">
+              {attributionRows.map(([label, value]) => (
+                <>
+                  <dt class="font-semibold text-[var(--color-ink-muted)]">{label}</dt>
+                  <dd class="min-w-0 break-all">{value}</dd>
+                </>
+              ))}
+            </dl>
+          )
+        }
+        <form method="POST" action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`} class="mt-3 grid gap-3">
+          <input type="hidden" name="action" value="details" />
+          <div class="field">
+            <label for="source">Source</label>
+            <select id="source" name="source">
+              {INQUIRY_SOURCES.map((s) => (
+                <option value={s.key} selected={s.key === inquiry.source}>{s.label}</option>
+              ))}
+            </select>
+          </div>
+          <div class="field">
+            <label for="sourceDetail">Source detail</label>
+            <input id="sourceDetail" name="sourceDetail" maxlength="500" value={inquiry.sourceDetail ?? ""} />
+          </div>
+          {
+            clientJobs.length > 0 && (
+              <div class="field">
+                <label for="jobId">Linked job</label>
+                <select id="jobId" name="jobId">
+                  <option value="">None</option>
+                  {clientJobs.map((j) => (
+                    <option value={j.id} selected={j.id === inquiry.jobId}>
+                      {j.title} ({statusLabel(j.status)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )
+          }
+          {clientJobs.length === 0 && <input type="hidden" name="jobId" value={inquiry.jobId ?? ""} />}
+          <div class="flex flex-wrap justify-between gap-2">
+            <button class="btn btn-secondary !py-1.5 text-sm" type="submit">Save</button>
+          </div>
+        </form>
+        <form
+          method="POST"
+          action={`/api/inquiries/${encodeURIComponent(inquiry.id)}`}
+          class="mt-3 border-t border-[var(--color-line)] pt-3"
+          data-confirm="Delete this inquiry? It will be removed from reports."
+        >
+          <input type="hidden" name="action" value="delete" />
+          <button class="text-xs font-semibold text-rose-700 hover:underline" type="submit">Delete inquiry</button>
+        </form>
+      </details>
+    </div>
+  </div>
+</AppLayout>
+
+<script>
+  const boxes = Array.from(document.querySelectorAll<HTMLInputElement>("[data-slot-checkbox]"));
+  const counter = document.getElementById("slotCounter");
+  const syncCounter = () => {
+    if (counter) counter.textContent = `${boxes.filter((b) => b.checked).length} of 3 selected`;
+  };
+  boxes.forEach((box) =>
+    box.addEventListener("change", () => {
+      if (box.checked && boxes.filter((b) => b.checked).length > 3) box.checked = false;
+      syncCounter();
+    }),
+  );
+
+  const sms = document.getElementById("smsBody") as HTMLTextAreaElement | null;
+  const smsCounter = document.getElementById("smsCounter");
+  const syncSms = () => {
+    if (!sms || !smsCounter) return;
+    // The link is filled in at send time (~60 chars).
+    const estimate = sms.value.replace("{{callLink}}", "x".repeat(60)).length;
+    smsCounter.textContent = `~${estimate} chars · ${Math.max(1, Math.ceil(estimate / 160))} SMS`;
+  };
+  sms?.addEventListener("input", syncSms);
+  syncSms();
+
+  document.querySelectorAll<HTMLFormElement>("form[data-confirm]").forEach((form) =>
+    form.addEventListener("submit", (event) => {
+      if (!confirm(form.dataset.confirm ?? "Are you sure?")) event.preventDefault();
+    }),
+  );
+</script>

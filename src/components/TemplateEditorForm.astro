@@ -148,7 +148,9 @@ const triggerMetaMap = Object.fromEntries(
               <p class="text-xs text-[var(--color-ink-muted)]">
                 {initial.trigger === "gallery_ready"
                   ? "Sends when you share a final image gallery on a job."
-                  : "Timing comes from each package's automation rules."}
+                  : initial.trigger === "inquiry_reply"
+                    ? "Pre-fills the reply on each new inquiry. Nothing sends until you review it and click Send."
+                    : "Timing comes from each package's automation rules."}
               </p>
             </>
           ) : (

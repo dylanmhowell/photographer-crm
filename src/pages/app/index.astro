@@ -1,7 +1,7 @@
 ---
-import { asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import AppLayout from "../../layouts/AppLayout.astro";
-import { jobs } from "../../db/schema";
+import { inquiries, jobs } from "../../db/schema";
 import { formatCents } from "../../lib/money";
 import { describeSchedule } from "../../lib/payments-schedule";
 import { requirePhotographerOrRedirect } from "../../lib/request";
@@ -11,12 +11,20 @@ const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { db, workspace } = auth;
-const upcoming = await db.query.jobs.findMany({
-  where: eq(jobs.workspaceId, workspace.id),
-  with: { client: true, payments: true, package: true },
-  orderBy: [asc(jobs.eventDate)],
-  limit: 8,
-});
+const [upcoming, newInquiries] = await Promise.all([
+  db.query.jobs.findMany({
+    where: eq(jobs.workspaceId, workspace.id),
+    with: { client: true, payments: true, package: true },
+    orderBy: [asc(jobs.eventDate)],
+    limit: 8,
+  }),
+  db.query.inquiries.findMany({
+    where: and(eq(inquiries.workspaceId, workspace.id), eq(inquiries.status, "new")),
+    columns: { id: true, name: true, createdAt: true },
+    orderBy: [desc(inquiries.createdAt)],
+    limit: 5,
+  }),
+]);
 
 const openJobs = upcoming.filter((j) => !["completed", "cancelled"].includes(j.status));
 const bookedCount = openJobs.filter((j) => j.status === "booked").length;
@@ -42,6 +50,37 @@ const expectedCents = openJobs.reduce((sum, job) => {
     </div>
     <a class="btn btn-primary" href="/app/jobs/new">New job</a>
   </div>
+
+  {
+    newInquiries.length > 0 && (
+      <section class="panel mb-6 border-amber-200 bg-amber-50/70">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-semibold">
+              {newInquiries.length === 5 ? "5+" : newInquiries.length} new{" "}
+              {newInquiries.length === 1 ? "inquiry" : "inquiries"} ready to review
+            </h2>
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Replies are drafted with open call times. Check them over and hit send.
+            </p>
+          </div>
+          <a class="btn btn-primary" href="/app/inquiries">Review replies</a>
+        </div>
+        <ul class="mt-3 flex flex-wrap gap-2 text-sm">
+          {newInquiries.map((inq) => (
+            <li>
+              <a
+                class="inline-flex rounded-lg border border-amber-200 bg-white px-2.5 py-1 font-semibold hover:border-amber-400"
+                href={`/app/inquiries/${inq.id}`}
+              >
+                {inq.name}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
 
   <div class="mb-8 grid gap-4 sm:grid-cols-3">
     <div class="panel">

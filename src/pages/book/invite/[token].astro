@@ -27,10 +27,12 @@ const invite = await db.query.callSlotInvites.findFirst({
     bookingType: true,
     booking: true,
     job: { with: { client: true } },
+    inquiry: { with: { client: true } },
   },
 });
 
-if (!invite || !invite.workspace || !invite.job?.client) {
+const client = invite?.job?.client ?? invite?.inquiry?.client ?? null;
+if (!invite || !invite.workspace || !client) {
   return new Response("Invitation not found", { status: 404 });
 }
 
@@ -77,7 +79,8 @@ const defaultSlotId =
 const fullBookingUrl = invite.bookingType
   ? `/book/${encodeURIComponent(workspace.slug)}/${encodeURIComponent(invite.bookingType.slug)}`
   : null;
-const portalUrl = `/c/${encodeURIComponent(invite.job.clientToken)}`;
+const portalUrl = invite.job ? `/c/${encodeURIComponent(invite.job.clientToken)}` : null;
+const subtitle = invite.job ? `For ${client.name} · ${invite.job.title}` : `For ${client.name}`;
 ---
 
 <!doctype html>
@@ -108,7 +111,7 @@ const portalUrl = `/c/${encodeURIComponent(invite.job.clientToken)}`;
           {invite.booking ? "Your call is booked!" : "Choose a time to chat"}
         </h1>
         <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
-          For {invite.job.client.name} · {invite.job.title}
+          {subtitle}
         </p>
       </header>
 
@@ -141,9 +144,11 @@ const portalUrl = `/c/${encodeURIComponent(invite.job.clientToken)}`;
               >
                 Download calendar invite (.ics)
               </a>
-              <a href={portalUrl} class="btn btn-secondary">
-                View your proposal
-              </a>
+              {portalUrl && (
+                <a href={portalUrl} class="btn btn-secondary">
+                  View your proposal
+                </a>
+              )}
             </div>
           </section>
         ) : (
@@ -203,7 +208,7 @@ const portalUrl = `/c/${encodeURIComponent(invite.job.clientToken)}`;
                     name="clientPhone"
                     type="tel"
                     maxlength="40"
-                    value={invite.job.client.phone ?? ""}
+                    value={client.phone ?? ""}
                     placeholder="(555) 123-4567"
                   />
                 </div>

@@ -147,7 +147,25 @@ export const messageTriggerEnum = pgEnum("message_trigger", [
   "before_event",
   "after_event",
   "manual",
+  "inquiry_reply",
 ]);
+
+export const inquiryStatusEnum = pgEnum("inquiry_status", [
+  "new",
+  "replied",
+  "call_booked",
+  "booked",
+  "lost",
+  "spam",
+]);
+
+/** Snapshot of how the requested event date looked against the calendar when checked. */
+export type InquiryDateCheck = {
+  status: "available" | "booked" | "conflict" | "tentative" | "unknown";
+  /** Human-readable reasons (job titles, calendar sources) for the photographer only */
+  details: string[];
+  checkedAt: string;
+};
 
 export const bookingKindEnum = pgEnum("booking_kind", [
   "call",
@@ -556,6 +574,66 @@ export const bookings = pgTable(
   ],
 );
 
+export const inquiries = pgTable(
+  "inquiries",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    /** Job created from this inquiry (proposal → booked drives conversion reporting) */
+    jobId: text("job_id").references(() => jobs.id, { onDelete: "set null" }),
+    status: inquiryStatusEnum("status").notNull().default("new"),
+    /** Normalized lead source key (see INQUIRY_SOURCES) */
+    source: text("source").notNull().default("website"),
+    /** Raw "how did you hear" answer, UTM campaign, or referrer */
+    sourceDetail: text("source_detail"),
+    /** website_form | manual */
+    intakeMethod: text("intake_method").notNull().default("website_form"),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    phone: text("phone"),
+    eventType: text("event_type"),
+    /** Requested event date (YYYY-MM-DD) when the form provided a parseable date */
+    eventDate: text("event_date"),
+    /** Original free-text date answer (e.g. "Fall 2027") */
+    eventDateText: text("event_date_text"),
+    location: text("location"),
+    message: text("message"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    utmCampaign: text("utm_campaign"),
+    referrer: text("referrer"),
+    landingPage: text("landing_page"),
+    dateCheck: jsonb("date_check").$type<InquiryDateCheck>(),
+    /** Draft reply prepared for review (tokens {{callTimes}} / {{callLink}} are filled at send) */
+    draftTemplateId: text("draft_template_id"),
+    draftSubject: text("draft_subject"),
+    draftBody: text("draft_body"),
+    draftSmsBody: text("draft_sms_body"),
+    draftSlots: jsonb("draft_slots").$type<CallSlotOffer[]>(),
+    repliedAt: timestamp("replied_at", { withTimezone: true }),
+    /** Final text message (links filled in) queued or sent as the follow-up */
+    smsBody: text("sms_body"),
+    smsFollowUpDueAt: timestamp("sms_follow_up_due_at", { withTimezone: true }),
+    smsFollowUpSentAt: timestamp("sms_follow_up_sent_at", { withTimezone: true }),
+    callBookedAt: timestamp("call_booked_at", { withTimezone: true }),
+    bookedAt: timestamp("booked_at", { withTimezone: true }),
+    lostReason: text("lost_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("inquiries_workspace_created_at_idx").on(t.workspaceId, t.createdAt),
+    index("inquiries_job_id_idx").on(t.jobId),
+    index("inquiries_sms_follow_up_due_idx").on(t.smsFollowUpDueAt),
+  ],
+);
+
+export type Inquiry = typeof inquiries.$inferSelect;
+export type InquiryStatus = Inquiry["status"];
+
 export const callSlotInvites = pgTable(
   "call_slot_invites",
   {
@@ -563,9 +641,8 @@ export const callSlotInvites = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    jobId: text("job_id")
-      .notNull()
-      .references(() => jobs.id, { onDelete: "cascade" }),
+    jobId: text("job_id").references(() => jobs.id, { onDelete: "cascade" }),
+    inquiryId: text("inquiry_id").references(() => inquiries.id, { onDelete: "cascade" }),
     bookingTypeId: text("booking_type_id").references(() => bookingTypes.id, {
       onDelete: "set null",
     }),
@@ -601,6 +678,23 @@ export const workspacesRelations = relations(workspaces, ({ many }) => ({
   bookingTypes: many(bookingTypes),
   bookings: many(bookings),
   callSlotInvites: many(callSlotInvites),
+  inquiries: many(inquiries),
+}));
+
+export const inquiriesRelations = relations(inquiries, ({ one, many }) => ({
+  workspace: one(workspaces, {
+    fields: [inquiries.workspaceId],
+    references: [workspaces.id],
+  }),
+  client: one(clients, {
+    fields: [inquiries.clientId],
+    references: [clients.id],
+  }),
+  job: one(jobs, {
+    fields: [inquiries.jobId],
+    references: [jobs.id],
+  }),
+  callSlotInvites: many(callSlotInvites),
 }));
 
 export const proposalTemplatesRelations = relations(
@@ -635,6 +729,7 @@ export const clientsRelations = relations(clients, ({ one, many }) => ({
     references: [workspaces.id],
   }),
   jobs: many(jobs),
+  inquiries: many(inquiries),
 }));
 
 export const jobsRelations = relations(jobs, ({ one, many }) => ({
@@ -659,6 +754,7 @@ export const jobsRelations = relations(jobs, ({ one, many }) => ({
   proposalEvents: many(proposalEvents),
   bookings: many(bookings),
   callSlotInvites: many(callSlotInvites),
+  inquiries: many(inquiries),
 }));
 
 export const bookingTypesRelations = relations(bookingTypes, ({ one, many }) => ({
@@ -701,6 +797,10 @@ export const callSlotInvitesRelations = relations(callSlotInvites, ({ one }) => 
   job: one(jobs, {
     fields: [callSlotInvites.jobId],
     references: [jobs.id],
+  }),
+  inquiry: one(inquiries, {
+    fields: [callSlotInvites.inquiryId],
+    references: [inquiries.id],
   }),
   bookingType: one(bookingTypes, {
     fields: [callSlotInvites.bookingTypeId],

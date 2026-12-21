@@ -1,0 +1,98 @@
+---
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { INQUIRY_SOURCES } from "../../../lib/inquiries";
+import { resolveError } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace } = auth;
+const error = resolveError(Astro.url.searchParams.get("error"));
+---
+
+<AppLayout title="Add inquiry" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-8 max-w-2xl">
+    <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/inquiries">← Inquiries</a>
+    <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">Add inquiry</h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Log a lead that came in by Instagram DM, phone, or email. Its date gets checked and a reply
+      with open call times is drafted for you, just like website inquiries.
+    </p>
+  </div>
+
+  {
+    error && (
+      <p class="mb-4 max-w-2xl rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>
+    )
+  }
+
+  <form class="panel grid max-w-2xl gap-5" method="POST" action="/api/inquiries">
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="name">Name</label>
+        <input id="name" name="name" required maxlength="120" />
+      </div>
+      <div class="field">
+        <label for="partner_name">Partner's name (optional)</label>
+        <input id="partner_name" name="partner_name" maxlength="120" />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required maxlength="254" />
+      </div>
+      <div class="field">
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel" maxlength="40" />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-3">
+      <div class="field">
+        <label for="event_type">Type</label>
+        <input id="event_type" name="event_type" list="eventTypes" maxlength="80" placeholder="Wedding" />
+        <datalist id="eventTypes">
+          <option value="Wedding"></option>
+          <option value="Elopement"></option>
+          <option value="Engagement"></option>
+          <option value="Portrait session"></option>
+          <option value="Family session"></option>
+        </datalist>
+      </div>
+      <div class="field">
+        <label for="event_date">Event date</label>
+        <input id="event_date" name="event_date" type="date" />
+      </div>
+      <div class="field">
+        <label for="location">Location</label>
+        <input id="location" name="location" maxlength="200" />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="source">Source</label>
+        <select id="source" name="source">
+          {INQUIRY_SOURCES.map((s) => <option value={s.key} selected={s.key === "instagram"}>{s.label}</option>)}
+        </select>
+      </div>
+      <div class="field">
+        <label for="source_detail">Source detail (optional)</label>
+        <input id="source_detail" name="source_detail" maxlength="200" placeholder="e.g. referred by The Brown Palace" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="message">What they said</label>
+      <textarea id="message" name="message" rows="4"></textarea>
+    </div>
+
+    <div class="flex flex-wrap gap-3">
+      <button class="btn btn-primary" type="submit">Save &amp; draft reply</button>
+      <a class="btn btn-secondary" href="/app/inquiries">Cancel</a>
+    </div>
+  </form>
+</AppLayout>

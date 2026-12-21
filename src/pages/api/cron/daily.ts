@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { runDailyAutomations } from "../../../lib/automations";
+import { runInquiryFollowUps } from "../../../lib/inquiries";
 import { getAppContext } from "../../../lib/request";
 import { timingSafeEqual } from "../../../lib/security";
 
@@ -18,7 +19,8 @@ async function handleCron(context: Parameters<APIRoute>[0]) {
   }
 
   const result = await runDailyAutomations(db, env);
-  return Response.json({ ok: true, ...result });
+  const followUps = await runInquiryFollowUps(db, env);
+  return Response.json({ ok: true, ...result, ...followUps });
 }
 
 export const POST: APIRoute = handleCron;

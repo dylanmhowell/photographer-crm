@@ -47,9 +47,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const pathname = url.pathname;
 
   // Defense-in-depth CSRF Origin verification on state-changing requests.
-  // Webhooks and Bearer-authenticated cron endpoints are exempt.
+  // Webhooks, Bearer-authenticated cron endpoints, and the public website inquiry
+  // intake (posted cross-origin from the studio's own site) are exempt.
   const exemptCsrf =
-    pathname.startsWith("/api/webhooks/") || pathname.startsWith("/api/cron/");
+    pathname.startsWith("/api/webhooks/") ||
+    pathname.startsWith("/api/cron/") ||
+    pathname.startsWith("/api/intake/");
   if (STATE_CHANGING_METHODS.has(request.method.toUpperCase()) && !exemptCsrf) {
     if (!isSameOrigin(request, url)) {
       return new Response("Forbidden (invalid origin)", { status: 403 });

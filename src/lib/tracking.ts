@@ -339,6 +339,10 @@ export function emailKindLabel(kind: string): string {
       return "Booking confirmation";
     case "booking_request":
       return "Booking request";
+    case "inquiry_reply":
+      return "Inquiry reply";
+    case "sms:inquiry_follow_up":
+      return "Inquiry follow-up text";
     default:
       return kind.replaceAll("_", " ");
   }
