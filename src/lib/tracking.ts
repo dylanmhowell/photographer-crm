@@ -302,6 +302,26 @@ export function describeProposalEvent(event: {
         detail: readString(meta, "subject"),
         tone: "warn",
       };
+    case "call_invite_sent": {
+      const count = readNumber(meta, "slotCount");
+      return {
+        label: "Proposed call times sent",
+        detail: count ? `${count} slot${count === 1 ? "" : "s"} offered` : undefined,
+        tone: "neutral",
+      };
+    }
+    case "call_booked":
+      return {
+        label: "Booked consultation call",
+        detail: readString(meta, "when"),
+        tone: "success",
+      };
+    case "session_booked":
+      return {
+        label: "Booked session",
+        detail: readString(meta, "when"),
+        tone: "success",
+      };
   }
 }
 
@@ -313,6 +333,12 @@ export function emailKindLabel(kind: string): string {
       return "Questionnaire";
     case "final_payment_reminder":
       return "Final payment reminder";
+    case "call_invite":
+      return "Call time proposal";
+    case "booking_confirmation":
+      return "Booking confirmation";
+    case "booking_request":
+      return "Booking request";
     default:
       return kind.replaceAll("_", " ");
   }

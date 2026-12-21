@@ -1,6 +1,7 @@
 import { relations } from "drizzle-orm";
 import {
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -86,7 +87,34 @@ export type ProposalEventType =
   | "email_delivered"
   | "email_opened"
   | "email_clicked"
-  | "email_bounced";
+  | "email_bounced"
+  | "call_invite_sent"
+  | "call_booked"
+  | "session_booked";
+
+export type DayKey = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
+
+export type DayAvailabilityRule =
+  | { mode: "unavailable" }
+  | { mode: "by_request"; note?: string }
+  | { mode: "fixed"; startTime: string; endTime: string }
+  | { mode: "sunset" };
+
+export type WeeklyAvailability = Record<DayKey, DayAvailabilityRule>;
+
+export type ExternalIcalFeed = {
+  id: string;
+  label: string;
+  url: string;
+};
+
+export type CallSlotOffer = {
+  id: string;
+  /** ISO 8601 UTC start timestamp */
+  startsAt: string;
+  /** ISO 8601 UTC end timestamp */
+  endsAt: string;
+};
 
 export const jobStatusEnum = pgEnum("job_status", [
   "lead",
@@ -119,6 +147,18 @@ export const messageTriggerEnum = pgEnum("message_trigger", [
   "before_event",
   "after_event",
   "manual",
+]);
+
+export const bookingKindEnum = pgEnum("booking_kind", [
+  "call",
+  "portrait",
+  "other",
+]);
+
+export const bookingStatusEnum = pgEnum("booking_status", [
+  "confirmed",
+  "requested",
+  "cancelled",
 ]);
 
 // --- App domain ---
@@ -162,6 +202,22 @@ export const workspaces = pgTable("workspaces", {
   defaultContractBody: text("default_contract_body"),
   /** Preferred external gallery provider id (e.g. "pic-time", "pixieset", "other") */
   defaultGalleryProvider: text("default_gallery_provider"),
+  /** City/region label for sunset portrait scheduling (e.g. "Denver, CO") */
+  locationLabel: text("location_label"),
+  /** Studio latitude for NOAA sunset calculation */
+  latitude: doublePrecision("latitude"),
+  /** Studio longitude for NOAA sunset calculation */
+  longitude: doublePrecision("longitude"),
+  /** Connected Google Calendar account email (when OAuth is linked) */
+  googleCalendarAccountEmail: text("google_calendar_account_email"),
+  /** AES-256-GCM encrypted Google OAuth refresh token */
+  googleCalendarRefreshTokenEnc: text("google_calendar_refresh_token_enc"),
+  /** Google Calendar IDs checked for busy conflicts (default: ["primary"]) */
+  googleCalendarSelectedIds: jsonb("google_calendar_selected_ids").$type<string[]>(),
+  /** Google Calendar ID where confirmed bookings are written (default: "primary") */
+  googleCalendarWriteId: text("google_calendar_write_id"),
+  /** Optional read-only private iCal (.ics) URLs (Google Calendar, iCloud, Outlook) */
+  externalIcalUrls: jsonb("external_ical_urls").$type<ExternalIcalFeed[]>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -428,6 +484,112 @@ export type MessageTemplate = typeof messageTemplates.$inferSelect;
 export type MessageChannel = MessageTemplate["channel"];
 export type MessageTrigger = MessageTemplate["trigger"];
 
+export const bookingTypes = pgTable(
+  "booking_types",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    kind: bookingKindEnum("kind").notNull().default("call"),
+    description: text("description"),
+    durationMinutes: integer("duration_minutes").notNull().default(30),
+    slotIntervalMinutes: integer("slot_interval_minutes").notNull().default(30),
+    bufferBeforeMinutes: integer("buffer_before_minutes").notNull().default(0),
+    bufferAfterMinutes: integer("buffer_after_minutes").notNull().default(15),
+    minNoticeHours: integer("min_notice_hours").notNull().default(12),
+    maxAdvanceDays: integer("max_advance_days").notNull().default(60),
+    /** fixed = standard clock hours; sunset = dynamic window anchored to local sunset */
+    scheduleMode: text("schedule_mode").$type<"fixed" | "sunset">().notNull().default("fixed"),
+    /** Minutes before sunset that the available window begins (e.g. 90) */
+    sunsetOffsetStartMinutes: integer("sunset_offset_start_minutes").notNull().default(90),
+    /** Minutes before sunset that the available window ends (0 = at sunset) */
+    sunsetOffsetEndMinutes: integer("sunset_offset_end_minutes").notNull().default(0),
+    /** Round sunset-derived start/end times to nearest N minutes (default 15) */
+    sunsetRoundMinutes: integer("sunset_round_minutes").notNull().default(15),
+    weeklySchedule: jsonb("weekly_schedule").$type<WeeklyAvailability>().notNull(),
+    /** Optional package to auto-create a job + contract + payment portal upon portrait booking */
+    packageId: text("package_id").references(() => packages.id, {
+      onDelete: "set null",
+    }),
+    locationText: text("location_text"),
+    active: boolean("active").notNull().default(true),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("booking_types_workspace_slug_idx").on(t.workspaceId, t.slug)],
+);
+
+export const bookings = pgTable(
+  "bookings",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    bookingTypeId: text("booking_type_id").references(() => bookingTypes.id, {
+      onDelete: "set null",
+    }),
+    jobId: text("job_id").references(() => jobs.id, { onDelete: "set null" }),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    status: bookingStatusEnum("status").notNull().default("confirmed"),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    clientName: text("client_name").notNull(),
+    clientEmail: text("client_email").notNull(),
+    clientPhone: text("client_phone"),
+    notes: text("notes"),
+    /** Free-form preferred time text when booking a "By request" day */
+    requestedDateLabel: text("requested_date_label"),
+    /** Google Calendar event id when synced via OAuth */
+    googleEventId: text("google_event_id"),
+    cancelToken: text("cancel_token").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("bookings_cancel_token_idx").on(t.cancelToken),
+    index("bookings_workspace_starts_at_idx").on(t.workspaceId, t.startsAt),
+  ],
+);
+
+export const callSlotInvites = pgTable(
+  "call_slot_invites",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    bookingTypeId: text("booking_type_id").references(() => bookingTypes.id, {
+      onDelete: "set null",
+    }),
+    token: text("token").notNull(),
+    title: text("title").notNull(),
+    message: text("message"),
+    slots: jsonb("slots").$type<CallSlotOffer[]>().notNull(),
+    selectedSlotId: text("selected_slot_id"),
+    bookingId: text("booking_id").references(() => bookings.id, {
+      onDelete: "set null",
+    }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("call_slot_invites_token_idx").on(t.token),
+    index("call_slot_invites_job_id_idx").on(t.jobId, t.createdAt),
+  ],
+);
+
+export type BookingType = typeof bookingTypes.$inferSelect;
+export type Booking = typeof bookings.$inferSelect;
+export type CallSlotInvite = typeof callSlotInvites.$inferSelect;
+
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   packages: many(packages),
   proposalTemplates: many(proposalTemplates),
@@ -436,6 +598,9 @@ export const workspacesRelations = relations(workspaces, ({ many }) => ({
   messageTemplates: many(messageTemplates),
   emailLogs: many(emailLog),
   proposalEvents: many(proposalEvents),
+  bookingTypes: many(bookingTypes),
+  bookings: many(bookings),
+  callSlotInvites: many(callSlotInvites),
 }));
 
 export const proposalTemplatesRelations = relations(
@@ -492,6 +657,59 @@ export const jobsRelations = relations(jobs, ({ one, many }) => ({
   payments: many(payments),
   emailLogs: many(emailLog),
   proposalEvents: many(proposalEvents),
+  bookings: many(bookings),
+  callSlotInvites: many(callSlotInvites),
+}));
+
+export const bookingTypesRelations = relations(bookingTypes, ({ one, many }) => ({
+  workspace: one(workspaces, {
+    fields: [bookingTypes.workspaceId],
+    references: [workspaces.id],
+  }),
+  package: one(packages, {
+    fields: [bookingTypes.packageId],
+    references: [packages.id],
+  }),
+  bookings: many(bookings),
+  callSlotInvites: many(callSlotInvites),
+}));
+
+export const bookingsRelations = relations(bookings, ({ one }) => ({
+  workspace: one(workspaces, {
+    fields: [bookings.workspaceId],
+    references: [workspaces.id],
+  }),
+  bookingType: one(bookingTypes, {
+    fields: [bookings.bookingTypeId],
+    references: [bookingTypes.id],
+  }),
+  job: one(jobs, {
+    fields: [bookings.jobId],
+    references: [jobs.id],
+  }),
+  client: one(clients, {
+    fields: [bookings.clientId],
+    references: [clients.id],
+  }),
+}));
+
+export const callSlotInvitesRelations = relations(callSlotInvites, ({ one }) => ({
+  workspace: one(workspaces, {
+    fields: [callSlotInvites.workspaceId],
+    references: [workspaces.id],
+  }),
+  job: one(jobs, {
+    fields: [callSlotInvites.jobId],
+    references: [jobs.id],
+  }),
+  bookingType: one(bookingTypes, {
+    fields: [callSlotInvites.bookingTypeId],
+    references: [bookingTypes.id],
+  }),
+  booking: one(bookings, {
+    fields: [callSlotInvites.bookingId],
+    references: [bookings.id],
+  }),
 }));
 
 export const paymentsRelations = relations(payments, ({ one }) => ({

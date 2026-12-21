@@ -1,0 +1,788 @@
+---
+import { and, asc, desc, eq, gte, ne } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { bookings, bookingTypes } from "../../../db/schema";
+import {
+  getExternalBusyIntervals,
+  getWorkspaceGoogleAccessToken,
+  googleOAuthRedirectUri,
+  isGoogleCalendarOAuthConfigured,
+  listGoogleCalendars,
+  type GoogleCalendarItem,
+} from "../../../lib/google-calendar";
+import { resolveNotice } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import {
+  describeWeeklySchedule,
+  ensureDefaultBookingTypes,
+} from "../../../lib/scheduling";
+import {
+  addDaysToDateKey,
+  computeSunsetUtc,
+  formatDateHeadingInTz,
+  formatFullDateTimeInTz,
+  formatTimeInTz,
+  LOCATION_PRESETS,
+  parseDateKey,
+  resolveStudioCoordinates,
+  roundDateToNearestMinutes,
+  utcToZonedParts,
+  zonedWallTimeToUtc,
+} from "../../../lib/solar";
+import { resolveStudioName } from "../../../lib/studio";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace, env } = auth;
+await ensureDefaultBookingTypes(db, workspace.id);
+
+const noticeCode = Astro.url.searchParams.get("notice");
+const notice = resolveNotice(noticeCode);
+const isErrorNotice =
+  noticeCode != null &&
+  (noticeCode.includes("invalid") ||
+    noticeCode.includes("failed") ||
+    noticeCode.includes("not_configured") ||
+    noticeCode.includes("unavailable"));
+
+const now = new Date();
+const timeZone = workspace.timezone || "America/Denver";
+const studioName = resolveStudioName(workspace);
+
+const [typesList, upcomingBookings, pendingRequests] = await Promise.all([
+  db.query.bookingTypes.findMany({
+    where: eq(bookingTypes.workspaceId, workspace.id),
+    with: { package: true },
+    orderBy: [asc(bookingTypes.sortOrder), asc(bookingTypes.createdAt)],
+  }),
+  db.query.bookings.findMany({
+    where: and(
+      eq(bookings.workspaceId, workspace.id),
+      eq(bookings.status, "confirmed"),
+      gte(bookings.endsAt, now),
+    ),
+    with: { bookingType: true, job: true },
+    orderBy: [asc(bookings.startsAt)],
+    limit: 30,
+  }),
+  db.query.bookings.findMany({
+    where: and(
+      eq(bookings.workspaceId, workspace.id),
+      eq(bookings.status, "requested"),
+      ne(bookings.status, "cancelled"),
+    ),
+    with: { bookingType: true },
+    orderBy: [desc(bookings.createdAt)],
+    limit: 20,
+  }),
+]);
+
+// Google Calendar status + calendar list if OAuth connected
+const googleOAuthConfigured = isGoogleCalendarOAuthConfigured(env);
+const googleConnected = Boolean(workspace.googleCalendarRefreshTokenEnc);
+const redirectUri = googleOAuthRedirectUri(env);
+let googleCalendars: GoogleCalendarItem[] = [];
+if (googleConnected && googleOAuthConfigured) {
+  const token = await getWorkspaceGoogleAccessToken(workspace, env);
+  if (token) {
+    googleCalendars = await listGoogleCalendars(token);
+  }
+}
+const selectedGoogleCalIds = new Set(
+  workspace.googleCalendarSelectedIds?.length
+    ? workspace.googleCalendarSelectedIds
+    : ["primary"],
+);
+const writeGoogleCalId = workspace.googleCalendarWriteId || "primary";
+const externalFeeds = workspace.externalIcalUrls ?? [];
+
+// Preview upcoming busy events over next 14 days so the photographer can verify sync!
+const previewEnd = new Date(now.getTime() + 14 * 86_400_000);
+const externalSync =
+  googleConnected || externalFeeds.length > 0
+    ? await getExternalBusyIntervals(workspace, env, now, previewEnd)
+    : { intervals: [], warnings: [] };
+
+// Live 7-day sunset preview for portrait sessions (~90m before sunset, rounded to nearest 15m)
+const coords = resolveStudioCoordinates(workspace);
+const todayKey = utcToZonedParts(now, timeZone).dateKey;
+const sunsetPreviewDays = Array.from({ length: 7 }, (_, i) => {
+  const dk = addDaysToDateKey(todayKey, i);
+  const p = parseDateKey(dk)!;
+  const sunset = computeSunsetUtc(p.year, p.month, p.day, coords.latitude, coords.longitude, timeZone);
+  const start = sunset
+    ? roundDateToNearestMinutes(new Date(sunset.getTime() - 90 * 60_000), 15)
+    : null;
+  const end = start ? new Date(start.getTime() + 90 * 60_000) : null;
+  const midday = zonedWallTimeToUtc(p.year, p.month, p.day, 12, 0, timeZone);
+  return {
+    dateLabel: formatDateHeadingInTz(midday, timeZone),
+    sunsetLabel: sunset ? formatTimeInTz(sunset, timeZone) : "—",
+    portraitWindowLabel:
+      start && end
+        ? `${formatTimeInTz(start, timeZone)} – ${formatTimeInTz(end, timeZone)}`
+        : "—",
+  };
+});
+---
+
+<AppLayout title="Scheduling" workspaceName={studioName}>
+  <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight">Scheduling</h1>
+      <p class="mt-1 text-[var(--color-ink-muted)]">
+        Share booking links for calls and golden-hour portrait sessions, synced with Google Calendar.
+      </p>
+    </div>
+    <a class="btn btn-primary" href="/app/scheduling/types/new">New booking type</a>
+  </div>
+
+  {
+    notice && (
+      <p
+        class:list={[
+          "mb-5 rounded-lg px-3.5 py-2.5 text-sm",
+          isErrorNotice ? "bg-amber-50 text-amber-900" : "bg-teal-50 text-teal-900",
+        ]}
+      >
+        {notice}
+      </p>
+    )
+  }
+
+  {
+    pendingRequests.length > 0 && (
+      <section class="panel mb-6 border-amber-300/80 bg-amber-50/40">
+        <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-semibold">Pending "By Request" Inquiries</h2>
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Clients requested a weekend or custom day. Pick a confirmed time to accept and send a calendar invite.
+            </p>
+          </div>
+          <span class="status-pill bg-amber-100 text-amber-900">
+            {pendingRequests.length} waiting
+          </span>
+        </div>
+
+        <div class="space-y-3">
+          {pendingRequests.map((req) => {
+            const reqDateKey = utcToZonedParts(req.startsAt, timeZone).dateKey;
+            const defaultClock = req.bookingType?.kind === "portrait" ? "18:00" : "10:00";
+            return (
+              <div class="rounded-xl border border-[var(--color-line)] bg-white p-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p class="font-semibold">
+                      {req.clientName} ·{" "}
+                      <span class="text-[var(--color-accent)]">
+                        {req.bookingType?.name ?? "Booking"}
+                      </span>
+                    </p>
+                    <p class="text-sm text-[var(--color-ink-muted)]">
+                      {req.clientEmail}
+                      {req.clientPhone ? ` · ${req.clientPhone}` : ""}
+                    </p>
+                    <p class="mt-1 text-sm">
+                      <strong>Requested day:</strong>{" "}
+                      {formatDateHeadingInTz(req.startsAt, timeZone)}
+                      {req.requestedDateLabel && ` · Preferred time: ${req.requestedDateLabel}`}
+                    </p>
+                    {req.notes && (
+                      <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+                        Notes: {req.notes}
+                      </p>
+                    )}
+                  </div>
+
+                  <div class="flex flex-wrap items-end gap-2">
+                    <form
+                      method="POST"
+                      action={`/api/scheduling/bookings/${encodeURIComponent(req.id)}`}
+                      class="flex flex-wrap items-end gap-2"
+                    >
+                      <input type="hidden" name="_action" value="confirm" />
+                      <div class="field">
+                        <label class="text-xs">Date</label>
+                        <input
+                          type="date"
+                          name="confirmDate"
+                          value={reqDateKey}
+                          required
+                          class="!py-1.5 text-sm"
+                        />
+                      </div>
+                      <div class="field">
+                        <label class="text-xs">Start time ({timeZone})</label>
+                        <input
+                          type="time"
+                          name="confirmTime"
+                          value={defaultClock}
+                          required
+                          class="!py-1.5 text-sm"
+                        />
+                      </div>
+                      <button class="btn btn-primary !py-2 text-sm" type="submit">
+                        Confirm &amp; send invite
+                      </button>
+                    </form>
+
+                    <form
+                      method="POST"
+                      action={`/api/scheduling/bookings/${encodeURIComponent(req.id)}`}
+                    >
+                      <input type="hidden" name="_action" value="cancel" />
+                      <button class="btn btn-secondary !py-2 text-sm" type="submit">
+                        Decline
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    )
+  }
+
+  <div class="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
+    <div class="space-y-6">
+      <section class="panel">
+        <div class="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-semibold">Booking Types</h2>
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Share these links with clients or embed them in emails.
+            </p>
+          </div>
+          <a
+            class="text-sm font-semibold text-[var(--color-accent)] hover:underline"
+            href="/app/scheduling/types/new"
+          >
+            + Add type
+          </a>
+        </div>
+
+        <div class="space-y-3">
+          {
+            typesList.map((bt) => {
+              const publicPath = `/book/${encodeURIComponent(workspace.slug)}/${encodeURIComponent(bt.slug)}`;
+              const publicUrl = new URL(publicPath, env.APP_URL).toString();
+              return (
+                <article class="rounded-xl border border-[var(--color-line)] bg-white p-4">
+                  <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <h3 class="font-semibold text-[var(--color-ink)]">{bt.name}</h3>
+                        <span
+                          class:list={[
+                            "status-pill",
+                            bt.kind === "portrait"
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-sky-100 text-sky-900",
+                          ]}
+                        >
+                          {bt.kind}
+                        </span>
+                        <span class="text-xs text-[var(--color-ink-muted)]">
+                          {bt.durationMinutes} min
+                        </span>
+                        {!bt.active && (
+                          <span class="status-pill bg-stone-200 text-stone-700">Paused</span>
+                        )}
+                      </div>
+                      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+                        {describeWeeklySchedule(bt)}
+                      </p>
+                      {bt.package && (
+                        <p class="mt-1 text-xs font-medium text-teal-800">
+                          Auto-creates job with package: {bt.package.name}
+                        </p>
+                      )}
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-copy-url={publicUrl}
+                        class="btn btn-secondary !px-2.5 !py-1.5 text-xs"
+                      >
+                        Copy link
+                      </button>
+                      <a
+                        href={publicPath}
+                        target="_blank"
+                        rel="noopener"
+                        class="btn btn-secondary !px-2.5 !py-1.5 text-xs"
+                      >
+                        Preview
+                      </a>
+                      <a
+                        href={`/app/scheduling/types/${encodeURIComponent(bt.id)}`}
+                        class="btn btn-secondary !px-2.5 !py-1.5 text-xs"
+                      >
+                        Edit
+                      </a>
+                    </div>
+                  </div>
+                </article>
+              );
+            })
+          }
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="mb-4 flex items-baseline justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-semibold">Upcoming Bookings</h2>
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Confirmed calls and sessions ({timeZone}).
+            </p>
+          </div>
+          <a
+            href="/app/calendar"
+            class="text-sm font-semibold text-[var(--color-accent)] hover:underline"
+          >
+            View calendar →
+          </a>
+        </div>
+
+        {
+          upcomingBookings.length === 0 ? (
+            <p class="rounded-xl border border-dashed border-[var(--color-line)] p-5 text-sm text-[var(--color-ink-muted)]">
+              No upcoming bookings yet. Share a booking link above or propose 1–3 call times from any lead's job page.
+            </p>
+          ) : (
+            <ul class="space-y-3">
+              {upcomingBookings.map((b) => (
+                <li class="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[var(--color-line)] bg-white p-3.5">
+                  <div>
+                    <p class="font-semibold">
+                      {formatFullDateTimeInTz(b.startsAt, timeZone)}
+                    </p>
+                    <p class="text-sm text-[var(--color-ink-muted)]">
+                      {b.bookingType?.name ?? "Booking"} · {b.clientName} ({b.clientEmail}
+                      {b.clientPhone ? ` · ${b.clientPhone}` : ""})
+                    </p>
+                    {b.notes && (
+                      <p class="mt-1 text-xs text-[var(--color-ink-muted)]">{b.notes}</p>
+                    )}
+                    <div class="mt-1.5 flex flex-wrap gap-3 text-xs">
+                      {b.job && (
+                        <a
+                          href={`/app/jobs/${encodeURIComponent(b.job.id)}`}
+                          class="font-semibold text-[var(--color-accent)] hover:underline"
+                        >
+                          Open job: {b.job.title} →
+                        </a>
+                      )}
+                      {b.googleEventId && (
+                        <span class="text-teal-700">Synced to Google Calendar</span>
+                      )}
+                    </div>
+                  </div>
+                  <form
+                    method="POST"
+                    action={`/api/scheduling/bookings/${encodeURIComponent(b.id)}`}
+                    data-confirm="Cancel this booking?"
+                  >
+                    <input type="hidden" name="_action" value="cancel" />
+                    <button class="btn btn-secondary !px-2.5 !py-1 text-xs" type="submit">
+                      Cancel
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </section>
+    </div>
+
+    <aside class="space-y-6">
+      <section class="panel space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-semibold">Google Calendar Sync</h2>
+            <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+              Block booking times whenever you have an event on Google Calendar.
+            </p>
+          </div>
+          <span
+            class:list={[
+              "status-pill",
+              googleConnected || externalFeeds.length > 0
+                ? "bg-teal-100 text-teal-900"
+                : "bg-amber-100 text-amber-900",
+            ]}
+          >
+            {googleConnected ? "OAuth connected" : externalFeeds.length > 0 ? "iCal active" : "Not linked"}
+          </span>
+        </div>
+
+        {/* Option A: Full two-way Google Calendar OAuth */}
+        <div class="rounded-xl border border-[var(--color-line)] bg-white p-3.5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-sm font-semibold">Two-way Google OAuth</p>
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Real-time busy checks across multiple calendars + auto-adds confirmed bookings.
+              </p>
+            </div>
+            {
+              googleConnected ? (
+                <form method="POST" action="/api/google/disconnect">
+                  <button class="btn btn-secondary !px-2.5 !py-1 text-xs" type="submit">
+                    Disconnect
+                  </button>
+                </form>
+              ) : googleOAuthConfigured ? (
+                <a class="btn btn-primary !px-3 !py-1.5 text-xs" href="/api/google/connect">
+                  Connect Google Calendar
+                </a>
+              ) : null
+            }
+          </div>
+
+          {
+            !googleOAuthConfigured && !googleConnected && (
+              <details class="rounded-lg bg-[var(--color-paper)] p-2.5 text-xs text-[var(--color-ink-muted)]">
+                <summary class="cursor-pointer font-semibold text-[var(--color-ink)]">
+                  How to enable Google OAuth (free)
+                </summary>
+                <ol class="mt-2 list-decimal space-y-1 pl-4">
+                  <li>Create an OAuth 2.0 Web Client in Google Cloud Console with the Calendar API enabled.</li>
+                  <li>
+                    Add redirect URI:{" "}
+                    <code class="rounded bg-black/5 px-1 py-0.5 text-[var(--color-ink)]">{redirectUri}</code>
+                  </li>
+                  <li>Set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in your environment.</li>
+                </ol>
+              </details>
+            )
+          }
+
+          {
+            googleConnected && (
+              <div class="space-y-3 border-t border-[var(--color-line)] pt-3">
+                {workspace.googleCalendarAccountEmail && (
+                  <p class="text-xs text-[var(--color-ink-muted)]">
+                    Connected as <strong class="text-[var(--color-ink)]">{workspace.googleCalendarAccountEmail}</strong>
+                  </p>
+                )}
+                {googleCalendars.length > 0 && (
+                  <form
+                    method="POST"
+                    action="/api/scheduling/calendar-settings"
+                    class="space-y-3"
+                  >
+                    <input type="hidden" name="section" value="google_calendars" />
+                    <input type="hidden" name="googleCalendarSubmitted" value="1" />
+
+                    <div>
+                      <p class="mb-1.5 text-xs font-semibold text-[var(--color-ink-muted)]">
+                        Check these calendars for conflicts:
+                      </p>
+                      <div class="max-h-40 space-y-1.5 overflow-y-auto">
+                        {googleCalendars.map((cal) => (
+                          <label class="flex items-center gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              name="googleCalendarSelectedIds"
+                              value={cal.id}
+                              checked={
+                                selectedGoogleCalIds.has(cal.id) ||
+                                (cal.primary && selectedGoogleCalIds.has("primary"))
+                              }
+                            />
+                            <span>
+                              {cal.summary}
+                              {cal.primary ? " (Primary)" : ""}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label for="googleCalendarWriteId" class="!text-xs">
+                        Add confirmed bookings to:
+                      </label>
+                      <select
+                        id="googleCalendarWriteId"
+                        name="googleCalendarWriteId"
+                        class="!py-1.5 text-xs"
+                      >
+                        {googleCalendars
+                          .filter((c) => c.accessRole === "owner" || c.accessRole === "writer")
+                          .map((cal) => (
+                            <option
+                              value={cal.id}
+                              selected={
+                                writeGoogleCalId === cal.id ||
+                                (cal.primary && writeGoogleCalId === "primary")
+                              }
+                            >
+                              {cal.summary}{cal.primary ? " (Primary)" : ""}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <button class="btn btn-secondary !py-1.5 text-xs" type="submit">
+                      Save calendar selection
+                    </button>
+                  </form>
+                )}
+              </div>
+            )
+          }
+        </div>
+
+        {/* Option B: Instant Secret iCal (.ics) URL — works with zero OAuth setup! */}
+        <div class="rounded-xl border border-[var(--color-line)] bg-white p-3.5 space-y-3">
+          <div>
+            <p class="text-sm font-semibold">Secret iCal (.ics) Feeds (instant, no OAuth)</p>
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              In Google Calendar → Settings → your calendar → copy <strong>Secret address in iCal format</strong>.
+              Works with Apple iCloud and Outlook too.
+            </p>
+          </div>
+
+          {
+            externalFeeds.length > 0 && (
+              <ul class="space-y-2">
+                {externalFeeds.map((feed) => (
+                  <li class="flex items-center justify-between gap-2 rounded-lg bg-[var(--color-paper)] px-2.5 py-2 text-xs">
+                    <span class="truncate font-medium" title={feed.url}>
+                      {feed.label}
+                    </span>
+                    <form method="POST" action="/api/scheduling/calendar-settings">
+                      <input type="hidden" name="section" value="remove_ical" />
+                      <input type="hidden" name="feedId" value={feed.id} />
+                      <button
+                        type="submit"
+                        class="font-semibold text-rose-700 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+
+          <form
+            method="POST"
+            action="/api/scheduling/calendar-settings"
+            class="grid gap-2"
+          >
+            <input type="hidden" name="section" value="add_ical" />
+            <input
+              type="text"
+              name="icalLabel"
+              maxlength="80"
+              placeholder="Label (e.g. Personal Google Calendar)"
+              class="rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-xs"
+            />
+            <input
+              type="url"
+              name="icalUrl"
+              required
+              placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
+              class="rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-xs"
+            />
+            <button class="btn btn-secondary w-fit !py-1.5 text-xs" type="submit">
+              Add iCal feed
+            </button>
+          </form>
+        </div>
+
+        {/* Sync verification preview */}
+        {
+          (googleConnected || externalFeeds.length > 0) && (
+            <div class="rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)] p-3 text-xs">
+              <p class="font-semibold text-[var(--color-ink)]">
+                Synced busy blocks (next 14 days): {externalSync.intervals.length}
+              </p>
+              {externalSync.warnings.map((w) => (
+                <p class="mt-1 text-amber-800">{w}</p>
+              ))}
+              {externalSync.intervals.length > 0 && (
+                <ul class="mt-2 max-h-36 space-y-1 overflow-y-auto text-[var(--color-ink-muted)]">
+                  {externalSync.intervals.slice(0, 10).map((b) => (
+                    <li class="truncate">
+                      {formatDateHeadingInTz(b.start, timeZone)} ·{" "}
+                      {b.allDay
+                        ? "All day"
+                        : `${formatTimeInTz(b.start, timeZone)}–${formatTimeInTz(b.end, timeZone)}`}
+                      {b.summary ? ` (${b.summary})` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )
+        }
+      </section>
+
+      <section class="panel space-y-4">
+        <div>
+          <h2 class="text-lg font-semibold">Sunset Location</h2>
+          <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+            Used to calculate exact golden-hour portrait start times (~90 min before sunset, rounded to nearest 15 min).
+          </p>
+        </div>
+
+        <form
+          id="sunsetLocationForm"
+          method="POST"
+          action="/api/scheduling/calendar-settings"
+          class="grid gap-3"
+        >
+          <input type="hidden" name="section" value="location" />
+
+          <div class="field">
+            <label for="locationPreset">Quick fill city</label>
+            <select id="locationPreset" class="!py-1.5 text-sm">
+              <option value="">Choose a city preset…</option>
+              {
+                LOCATION_PRESETS.map((p) => (
+                  <option
+                    value={JSON.stringify({
+                      label: p.label,
+                      lat: p.latitude,
+                      lng: p.longitude,
+                    })}
+                  >
+                    {p.label}
+                  </option>
+                ))
+              }
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="locationLabel">Location name</label>
+            <input
+              id="locationLabel"
+              name="locationLabel"
+              maxlength="120"
+              placeholder="e.g. Denver, CO"
+              value={workspace.locationLabel ?? (coords.isFallback ? "" : coords.label)}
+            />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div class="field">
+              <label for="latitude">Latitude</label>
+              <input
+                id="latitude"
+                name="latitude"
+                type="number"
+                step="any"
+                min="-90"
+                max="90"
+                placeholder={String(coords.latitude)}
+                value={workspace.latitude != null ? String(workspace.latitude) : ""}
+              />
+            </div>
+            <div class="field">
+              <label for="longitude">Longitude</label>
+              <input
+                id="longitude"
+                name="longitude"
+                type="number"
+                step="any"
+                min="-180"
+                max="180"
+                placeholder={String(coords.longitude)}
+                value={workspace.longitude != null ? String(workspace.longitude) : ""}
+              />
+            </div>
+          </div>
+
+          <button class="btn btn-secondary w-fit !py-1.5 text-sm" type="submit">
+            Save location
+          </button>
+        </form>
+
+        <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs">
+          <p class="font-semibold text-[var(--color-ink)]">
+            Next 7 days ({coords.label}
+            {coords.isFallback ? " — default for timezone" : ""})
+          </p>
+          <table class="mt-2 w-full text-left">
+            <thead>
+              <tr class="text-[var(--color-ink-muted)]">
+                <th class="pb-1 font-medium">Day</th>
+                <th class="pb-1 font-medium">Sunset</th>
+                <th class="pb-1 font-medium">90m Portrait Slot</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-amber-200/60">
+              {sunsetPreviewDays.map((d) => (
+                <tr>
+                  <td class="py-1 font-medium">{d.dateLabel}</td>
+                  <td class="py-1 text-[var(--color-ink-muted)]">{d.sunsetLabel}</td>
+                  <td class="py-1 font-semibold text-[var(--color-ink)]">{d.portraitWindowLabel}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </aside>
+  </div>
+</AppLayout>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-url]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const url = btn.dataset.copyUrl;
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => {
+          btn.textContent = orig;
+        }, 1800);
+      } catch {
+        window.prompt("Copy booking link:", url);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLFormElement>("form[data-confirm]").forEach((form) => {
+    form.addEventListener("submit", (e) => {
+      if (!window.confirm(form.dataset.confirm || "Are you sure?")) {
+        e.preventDefault();
+      }
+    });
+  });
+
+  const presetSelect = document.getElementById("locationPreset") as HTMLSelectElement | null;
+  const labelInput = document.getElementById("locationLabel") as HTMLInputElement | null;
+  const latInput = document.getElementById("latitude") as HTMLInputElement | null;
+  const lngInput = document.getElementById("longitude") as HTMLInputElement | null;
+  presetSelect?.addEventListener("change", () => {
+    if (!presetSelect.value) return;
+    try {
+      const data = JSON.parse(presetSelect.value) as {
+        label: string;
+        lat: number;
+        lng: number;
+      };
+      if (labelInput) labelInput.value = data.label;
+      if (latInput) latInput.value = String(data.lat);
+      if (lngInput) lngInput.value = String(data.lng);
+    } catch {
+      // ignore
+    }
+  });
+</script>

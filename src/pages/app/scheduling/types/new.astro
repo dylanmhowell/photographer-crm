@@ -1,0 +1,141 @@
+---
+import { asc, eq } from "drizzle-orm";
+import BookingTypeForm from "../../../../components/BookingTypeForm.astro";
+import { packages } from "../../../../db/schema";
+import AppLayout from "../../../../layouts/AppLayout.astro";
+import { resolveNotice } from "../../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../../lib/request";
+import {
+  DEFAULT_CALL_WEEKLY_SCHEDULE,
+  DEFAULT_PORTRAIT_WEEKLY_SCHEDULE,
+} from "../../../../lib/scheduling";
+import {
+  addDaysToDateKey,
+  computeSunsetUtc,
+  formatDateHeadingInTz,
+  formatTimeInTz,
+  parseDateKey,
+  resolveStudioCoordinates,
+  roundDateToNearestMinutes,
+  utcToZonedParts,
+  zonedWallTimeToUtc,
+} from "../../../../lib/solar";
+import { resolveStudioName } from "../../../../lib/studio";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, workspace } = auth;
+const preset = Astro.url.searchParams.get("preset") === "portrait" ? "portrait" : "call";
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const timeZone = workspace.timezone || "America/Denver";
+
+const pkgList = await db.query.packages.findMany({
+  where: eq(packages.workspaceId, workspace.id),
+  columns: { id: true, name: true, category: true },
+  orderBy: [asc(packages.sortOrder), asc(packages.name)],
+});
+
+const coords = resolveStudioCoordinates(workspace);
+const todayKey = utcToZonedParts(new Date(), timeZone).dateKey;
+const sunsetPreview = Array.from({ length: 5 }, (_, i) => {
+  const dk = addDaysToDateKey(todayKey, i);
+  const p = parseDateKey(dk)!;
+  const sunset = computeSunsetUtc(p.year, p.month, p.day, coords.latitude, coords.longitude, timeZone);
+  const start = sunset
+    ? roundDateToNearestMinutes(new Date(sunset.getTime() - 90 * 60_000), 15)
+    : null;
+  const midday = zonedWallTimeToUtc(p.year, p.month, p.day, 12, 0, timeZone);
+  return {
+    dateLabel: formatDateHeadingInTz(midday, timeZone),
+    sunsetLabel: sunset ? formatTimeInTz(sunset, timeZone) : "—",
+    startLabel: start ? formatTimeInTz(start, timeZone) : "—",
+  };
+});
+
+const initial =
+  preset === "portrait"
+    ? {
+        kind: "portrait" as const,
+        scheduleMode: "sunset" as const,
+        durationMinutes: 90,
+        slotIntervalMinutes: 15,
+        bufferBeforeMinutes: 30,
+        bufferAfterMinutes: 30,
+        minNoticeHours: 24,
+        maxAdvanceDays: 90,
+        sunsetOffsetStartMinutes: 90,
+        sunsetOffsetEndMinutes: 0,
+        sunsetRoundMinutes: 15,
+        weeklySchedule: DEFAULT_PORTRAIT_WEEKLY_SCHEDULE,
+        active: true,
+      }
+    : {
+        kind: "call" as const,
+        scheduleMode: "fixed" as const,
+        durationMinutes: 30,
+        slotIntervalMinutes: 30,
+        bufferBeforeMinutes: 0,
+        bufferAfterMinutes: 15,
+        minNoticeHours: 6,
+        maxAdvanceDays: 30,
+        sunsetOffsetStartMinutes: 90,
+        sunsetOffsetEndMinutes: 0,
+        sunsetRoundMinutes: 15,
+        weeklySchedule: DEFAULT_CALL_WEEKLY_SCHEDULE,
+        active: true,
+      };
+---
+
+<AppLayout title="New Booking Type" workspaceName={resolveStudioName(workspace)}>
+  <div class="mb-6">
+    <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/scheduling">
+      ← Scheduling
+    </a>
+    <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">
+      New Booking Type
+    </h1>
+    <div class="mt-2 flex flex-wrap gap-2 text-xs">
+      <a
+        href="/app/scheduling/types/new?preset=call"
+        class:list={[
+          "rounded-lg px-3 py-1.5 font-semibold",
+          preset === "call"
+            ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+            : "border border-[var(--color-line)] bg-white",
+        ]}
+      >
+        Call preset (Mon–Fri 5:30–7:30 PM)
+      </a>
+      <a
+        href="/app/scheduling/types/new?preset=portrait"
+        class:list={[
+          "rounded-lg px-3 py-1.5 font-semibold",
+          preset === "portrait"
+            ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+            : "border border-[var(--color-line)] bg-white",
+        ]}
+      >
+        Portrait preset (~90m before sunset)
+      </a>
+    </div>
+  </div>
+
+  {
+    notice && (
+      <p class="mb-4 max-w-3xl rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">
+        {notice}
+      </p>
+    )
+  }
+
+  <BookingTypeForm
+    action="/api/scheduling/types"
+    submitLabel="Create booking type"
+    bookingType={initial}
+    packages={pkgList}
+    workspaceSlug={workspace.slug}
+    locationLabel={coords.label}
+    sunsetPreview={sunsetPreview}
+  />
+</AppLayout>

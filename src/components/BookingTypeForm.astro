@@ -1,0 +1,502 @@
+---
+import type { BookingType, DayKey, WeeklyAvailability } from "../db/schema";
+import { DAY_LABELS } from "../lib/solar";
+
+type PackageOption = { id: string; name: string; category: string };
+
+type Props = {
+  action: string;
+  submitLabel: string;
+  bookingType?: Partial<BookingType> & { weeklySchedule: WeeklyAvailability };
+  packages: PackageOption[];
+  workspaceSlug: string;
+  locationLabel: string;
+  sunsetPreview?: { dateLabel: string; sunsetLabel: string; startLabel: string }[];
+};
+
+const {
+  action,
+  submitLabel,
+  bookingType,
+  packages,
+  workspaceSlug,
+  locationLabel,
+  sunsetPreview = [],
+} = Astro.props;
+
+const scheduleMode = bookingType?.scheduleMode ?? "fixed";
+const kind = bookingType?.kind ?? "call";
+const weekly = bookingType?.weeklySchedule;
+
+// Order Monday -> Sunday for natural photographer UX.
+const ORDERED_DAYS: DayKey[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+---
+
+<form
+  id="bookingTypeForm"
+  method="POST"
+  action={action}
+  class="grid max-w-3xl gap-6"
+>
+  <section class="panel grid gap-5">
+    <div>
+      <h2 class="text-lg font-semibold">Basics</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Define what clients see on this booking link and how long it lasts.
+      </p>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="name">Name</label>
+        <input
+          id="name"
+          name="name"
+          required
+          maxlength="120"
+          placeholder="e.g. Intro Phone Call or Portrait Session"
+          value={bookingType?.name ?? ""}
+        />
+      </div>
+      <div class="field">
+        <label for="slug">URL slug</label>
+        <input
+          id="slug"
+          name="slug"
+          maxlength="60"
+          placeholder="e.g. intro-call"
+          value={bookingType?.slug ?? ""}
+        />
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Public URL: <code>/book/{workspaceSlug}/<span id="slugPreview">{bookingType?.slug || "your-slug"}</span></code>
+        </p>
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-3">
+      <div class="field">
+        <label for="kind">Category</label>
+        <select id="kind" name="kind">
+          <option value="call" selected={kind === "call"}>Phone / Video Call</option>
+          <option value="portrait" selected={kind === "portrait"}>Portrait Session</option>
+          <option value="other" selected={kind === "other"}>Other</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="durationMinutes">Duration (minutes)</label>
+        <input
+          id="durationMinutes"
+          name="durationMinutes"
+          type="number"
+          min="10"
+          max="480"
+          step="5"
+          required
+          value={String(bookingType?.durationMinutes ?? (kind === "portrait" ? 90 : 30))}
+        />
+      </div>
+      <div class="field">
+        <label for="slotIntervalMinutes">Start times every (min)</label>
+        <select id="slotIntervalMinutes" name="slotIntervalMinutes">
+          {[15, 30, 45, 60].map((step) => (
+            <option
+              value={String(step)}
+              selected={(bookingType?.slotIntervalMinutes ?? 30) === step}
+            >
+              Every {step} min
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="description">Client description</label>
+      <textarea
+        id="description"
+        name="description"
+        rows="2"
+        maxlength="2000"
+        placeholder="Shown at the top of the public booking page."
+      >{bookingType?.description ?? ""}</textarea>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="locationText">Location / meeting details</label>
+        <input
+          id="locationText"
+          name="locationText"
+          maxlength="300"
+          placeholder="e.g. Phone call (I'll call you) or Outdoor location TBD"
+          value={bookingType?.locationText ?? ""}
+        />
+      </div>
+      <div class="field">
+        <label for="packageId">Auto-create job from package (optional)</label>
+        <select id="packageId" name="packageId">
+          <option value="" selected={!bookingType?.packageId}>
+            None — just book on calendar
+          </option>
+          {
+            packages.map((pkg) => (
+              <option value={pkg.id} selected={bookingType?.packageId === pkg.id}>
+                {pkg.name} ({pkg.category})
+              </option>
+            ))
+          }
+        </select>
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          For portrait sessions: creates a job and sends the client straight to contract + PayPal deposit.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel grid gap-5">
+    <div>
+      <h2 class="text-lg font-semibold">Availability rules</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Choose fixed clock hours (great for calls) or automatic golden-hour sunset windows (great for portraits).
+        Events on your connected Google Calendar automatically block overlapping slots.
+      </p>
+    </div>
+
+    <div class="grid gap-3 sm:grid-cols-2">
+      <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--color-line)] bg-white p-3.5">
+        <input
+          type="radio"
+          name="scheduleMode"
+          value="fixed"
+          checked={scheduleMode === "fixed"}
+          class="mt-1"
+        />
+        <span>
+          <span class="block text-sm font-semibold">Fixed hours</span>
+          <span class="block text-xs text-[var(--color-ink-muted)]">
+            Set specific start &amp; end times per day (e.g. Mon–Fri 5:30 PM – 7:30 PM).
+          </span>
+        </span>
+      </label>
+      <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--color-line)] bg-white p-3.5">
+        <input
+          type="radio"
+          name="scheduleMode"
+          value="sunset"
+          checked={scheduleMode === "sunset"}
+          class="mt-1"
+        />
+        <span>
+          <span class="block text-sm font-semibold">Golden hour (relative to sunset)</span>
+          <span class="block text-xs text-[var(--color-ink-muted)]">
+            Auto-adjusts every day of the year using local sunset time, rounded to the nearest 15-min mark.
+          </span>
+        </span>
+      </label>
+    </div>
+
+    <div
+      id="sunsetSettingsBox"
+      class:list={[
+        "grid gap-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4",
+        scheduleMode !== "sunset" && "hidden",
+      ]}
+    >
+      <div class="grid gap-4 sm:grid-cols-3">
+        <div class="field">
+          <label for="sunsetOffsetStartMinutes">Start before sunset (min)</label>
+          <input
+            id="sunsetOffsetStartMinutes"
+            name="sunsetOffsetStartMinutes"
+            type="number"
+            min="15"
+            max="300"
+            step="5"
+            value={String(bookingType?.sunsetOffsetStartMinutes ?? 90)}
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">Default: 90 min before sunset</p>
+        </div>
+        <div class="field">
+          <label for="sunsetOffsetEndMinutes">End before sunset (min)</label>
+          <input
+            id="sunsetOffsetEndMinutes"
+            name="sunsetOffsetEndMinutes"
+            type="number"
+            min="0"
+            max="240"
+            step="5"
+            value={String(bookingType?.sunsetOffsetEndMinutes ?? 0)}
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">0 = ends at sunset</p>
+        </div>
+        <div class="field">
+          <label for="sunsetRoundMinutes">Round to nearest (min)</label>
+          <select id="sunsetRoundMinutes" name="sunsetRoundMinutes">
+            {[5, 10, 15, 30].map((r) => (
+              <option
+                value={String(r)}
+                selected={(bookingType?.sunsetRoundMinutes ?? 15) === r}
+              >
+                Nearest {r} min
+              </option>
+            ))}
+          </select>
+          <p class="text-xs text-[var(--color-ink-muted)]">Rounds to :00, :15, :30, :45</p>
+        </div>
+      </div>
+
+      {
+        sunsetPreview.length > 0 && (
+          <div class="rounded-lg border border-amber-200/80 bg-white/80 p-3 text-xs">
+            <p class="font-semibold text-[var(--color-ink)]">
+              Upcoming sunset preview ({locationLabel}):
+            </p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              {sunsetPreview.map((item) => (
+                <span class="rounded-md border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2.5 py-1">
+                  <strong>{item.dateLabel}</strong>: start {item.startLabel} (sunset {item.sunsetLabel})
+                </span>
+              ))}
+            </div>
+          </div>
+        )
+      }
+    </div>
+
+    <div class="space-y-2.5">
+      <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+        Weekly schedule
+      </p>
+      {
+        ORDERED_DAYS.map((day) => {
+          const rule = weekly?.[day] ?? { mode: "unavailable" };
+          const modeVal =
+            rule.mode === "fixed" || rule.mode === "sunset"
+              ? "available"
+              : rule.mode;
+          const startVal = rule.mode === "fixed" ? rule.startTime : "17:30";
+          const endVal = rule.mode === "fixed" ? rule.endTime : "19:30";
+          const noteVal =
+            rule.mode === "by_request"
+              ? (rule.note ?? "")
+              : day === "sat" || day === "sun"
+                ? "Weekends available by request"
+                : "";
+
+          return (
+            <div
+              class="grid items-center gap-3 rounded-xl border border-[var(--color-line)] bg-white p-3 sm:grid-cols-[7rem_10.5rem_1fr]"
+              data-day-row={day}
+            >
+              <span class="text-sm font-semibold">{DAY_LABELS[day].full}</span>
+              <select
+                name={`day_${day}_mode`}
+                data-day-mode={day}
+                class="rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-2 text-sm"
+              >
+                <option value="available" selected={modeVal === "available"}>
+                  Available
+                </option>
+                <option value="by_request" selected={modeVal === "by_request"}>
+                  By request
+                </option>
+                <option value="unavailable" selected={modeVal === "unavailable"}>
+                  Unavailable
+                </option>
+              </select>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <div
+                  data-fixed-inputs={day}
+                  class:list={[
+                    "flex flex-wrap items-center gap-2",
+                    (modeVal !== "available" || scheduleMode === "sunset") && "hidden",
+                  ]}
+                >
+                  <input
+                    type="time"
+                    name={`day_${day}_start`}
+                    value={startVal}
+                    class="rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-sm"
+                  />
+                  <span class="text-xs text-[var(--color-ink-muted)]">to</span>
+                  <input
+                    type="time"
+                    name={`day_${day}_end`}
+                    value={endVal}
+                    class="rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-sm"
+                  />
+                </div>
+
+                <span
+                  data-sunset-badge={day}
+                  class:list={[
+                    "rounded-md bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-950",
+                    (modeVal !== "available" || scheduleMode !== "sunset") && "hidden",
+                  ]}
+                >
+                  Auto golden-hour window (nearest 15m)
+                </span>
+
+                <input
+                  type="text"
+                  name={`day_${day}_note`}
+                  data-request-note={day}
+                  value={noteVal}
+                  maxlength="160"
+                  placeholder="Optional note (e.g. Weekends by request)"
+                  class:list={[
+                    "w-full rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-sm",
+                    modeVal !== "by_request" && "hidden",
+                  ]}
+                />
+
+                <span
+                  data-unavail-label={day}
+                  class:list={[
+                    "text-xs text-[var(--color-ink-muted)]",
+                    modeVal !== "unavailable" && "hidden",
+                  ]}
+                >
+                  Not bookable
+                </span>
+              </div>
+            </div>
+          );
+        })
+      }
+    </div>
+  </section>
+
+  <section class="panel grid gap-5">
+    <div>
+      <h2 class="text-lg font-semibold">Buffers &amp; booking window</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Protect travel/prep time around Google Calendar events and prevent last-minute bookings.
+      </p>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-4">
+      <div class="field">
+        <label for="bufferBeforeMinutes">Buffer before (min)</label>
+        <input
+          id="bufferBeforeMinutes"
+          name="bufferBeforeMinutes"
+          type="number"
+          min="0"
+          max="240"
+          step="5"
+          value={String(bookingType?.bufferBeforeMinutes ?? 0)}
+        />
+      </div>
+      <div class="field">
+        <label for="bufferAfterMinutes">Buffer after (min)</label>
+        <input
+          id="bufferAfterMinutes"
+          name="bufferAfterMinutes"
+          type="number"
+          min="0"
+          max="240"
+          step="5"
+          value={String(bookingType?.bufferAfterMinutes ?? 15)}
+        />
+      </div>
+      <div class="field">
+        <label for="minNoticeHours">Min notice (hours)</label>
+        <input
+          id="minNoticeHours"
+          name="minNoticeHours"
+          type="number"
+          min="0"
+          max="720"
+          value={String(bookingType?.minNoticeHours ?? 12)}
+        />
+      </div>
+      <div class="field">
+        <label for="maxAdvanceDays">Max advance (days)</label>
+        <input
+          id="maxAdvanceDays"
+          name="maxAdvanceDays"
+          type="number"
+          min="1"
+          max="365"
+          value={String(bookingType?.maxAdvanceDays ?? 60)}
+        />
+      </div>
+    </div>
+
+    <label class="inline-flex items-center gap-2 text-sm font-medium">
+      <input
+        type="checkbox"
+        name="active"
+        checked={bookingType?.active ?? true}
+      />
+      Active (accepting bookings on public link)
+    </label>
+  </section>
+
+  <div class="flex flex-wrap items-center gap-3">
+    <button class="btn btn-primary" type="submit">{submitLabel}</button>
+    <a class="btn btn-secondary" href="/app/scheduling">Cancel</a>
+  </div>
+</form>
+
+<script>
+  const form = document.getElementById("bookingTypeForm");
+  if (form) {
+    const nameInput = document.getElementById("name") as HTMLInputElement | null;
+    const slugInput = document.getElementById("slug") as HTMLInputElement | null;
+    const slugPreview = document.getElementById("slugPreview");
+    const sunsetBox = document.getElementById("sunsetSettingsBox");
+    const modeRadios = form.querySelectorAll<HTMLInputElement>('input[name="scheduleMode"]');
+
+    let slugTouched = Boolean(slugInput?.value);
+    const toSlug = (v: string) =>
+      v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+
+    nameInput?.addEventListener("input", () => {
+      if (!slugTouched && slugInput) {
+        slugInput.value = toSlug(nameInput.value);
+        if (slugPreview) slugPreview.textContent = slugInput.value || "your-slug";
+      }
+    });
+    slugInput?.addEventListener("input", () => {
+      slugTouched = true;
+      if (slugPreview) slugPreview.textContent = toSlug(slugInput.value) || "your-slug";
+    });
+
+    const currentScheduleMode = () => {
+      const checked = form.querySelector<HTMLInputElement>('input[name="scheduleMode"]:checked');
+      return checked?.value === "sunset" ? "sunset" : "fixed";
+    };
+
+    const syncVisibility = () => {
+      const schedMode = currentScheduleMode();
+      sunsetBox?.classList.toggle("hidden", schedMode !== "sunset");
+
+      form.querySelectorAll<HTMLElement>("[data-day-row]").forEach((row) => {
+        const day = row.dataset.dayRow!;
+        const sel = row.querySelector(`[data-day-mode="${day}"]`) as HTMLSelectElement | null;
+        const mode = sel?.value ?? "unavailable";
+        row
+          .querySelector(`[data-fixed-inputs="${day}"]`)
+          ?.classList.toggle("hidden", !(mode === "available" && schedMode === "fixed"));
+        row
+          .querySelector(`[data-sunset-badge="${day}"]`)
+          ?.classList.toggle("hidden", !(mode === "available" && schedMode === "sunset"));
+        row
+          .querySelector(`[data-request-note="${day}"]`)
+          ?.classList.toggle("hidden", mode !== "by_request");
+        row
+          .querySelector(`[data-unavail-label="${day}"]`)
+          ?.classList.toggle("hidden", mode !== "unavailable");
+      });
+    };
+
+    modeRadios.forEach((r) => r.addEventListener("change", syncVisibility));
+    form
+      .querySelectorAll("[data-day-mode]")
+      .forEach((s) => s.addEventListener("change", syncVisibility));
+    syncVisibility();
+  }
+</script>
