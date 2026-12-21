@@ -37,28 +37,32 @@ const allJobs = await db.query.jobs.findMany({
 <AppLayout title="Jobs" workspaceName={workspace.businessName ?? workspace.name}>
   <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
     <div>
-      <h1 class="font-display text-3xl font-semibold tracking-tight">Jobs</h1>
-      <p class="mt-1 text-[var(--color-ink-muted)]">
-        Leads ready for a proposal — weddings, basic portraits, extended family, and more.
-      </p>
+      <h1 class="page-title">Jobs</h1>
+      <p class="page-lede">Every wedding and session, from first proposal to final gallery.</p>
     </div>
     <a class="btn btn-primary" href="/app/jobs/new">New job</a>
   </div>
 
-  <div class="panel overflow-x-auto">
+  <div class="panel">
     {
       allJobs.length === 0 ? (
-        <p class="text-[var(--color-ink-muted)]">No jobs yet.</p>
+        <p class="text-[var(--color-ink-muted)]">
+          No jobs yet.{" "}
+          <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/app/jobs/new">
+            Create your first one
+          </a>{" "}
+          from a package.
+        </p>
       ) : (
-        <table class="w-full min-w-[40rem] text-left text-sm">
-          <thead class="text-[var(--color-ink-muted)]">
-            <tr class="border-b border-[var(--color-line)]">
-              <th class="pb-3 pr-3 font-semibold">Job</th>
-              <th class="pb-3 pr-3 font-semibold">Date</th>
-              <th class="pb-3 pr-3 font-semibold">Package</th>
-              <th class="pb-3 pr-3 font-semibold">Total</th>
-              <th class="pb-3 pr-3 font-semibold">Activity</th>
-              <th class="pb-3 font-semibold">Status</th>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Job</th>
+              <th>Date</th>
+              <th>Package</th>
+              <th>Total</th>
+              <th>Activity</th>
+              <th>Status</th>
             </tr>
           </thead>
           <tbody>
@@ -66,8 +70,8 @@ const allJobs = await db.query.jobs.findMany({
               const emailOpens = job.emailLogs.reduce((sum, e) => sum + e.openCount, 0);
               const emailClicks = job.emailLogs.reduce((sum, e) => sum + e.clickCount, 0);
               return (
-                <tr class="border-b border-[var(--color-line)] last:border-0">
-                  <td class="py-3 pr-3">
+                <tr>
+                  <td data-primary>
                     <a class="font-semibold hover:underline" href={`/app/jobs/${job.id}`}>
                       {job.title}
                     </a>
@@ -77,7 +81,7 @@ const allJobs = await db.query.jobs.findMany({
                       </a>
                     </div>
                   </td>
-                  <td class="py-3 pr-3">
+                  <td data-label="Date" class="whitespace-nowrap tabular-nums">
                     {job.eventDate.toLocaleDateString("en-US", {
                       month: "short",
                       day: "numeric",
@@ -85,7 +89,7 @@ const allJobs = await db.query.jobs.findMany({
                       timeZone: workspace.timezone,
                     })}
                   </td>
-                  <td class="py-3 pr-3">
+                  <td data-label="Package">
                     <div>
                       {job.proposalSelection
                         ? job.proposalSelection.addons.length > 0
@@ -94,17 +98,17 @@ const allJobs = await db.query.jobs.findMany({
                         : job.proposalSnapshot
                           ? `${job.proposalSnapshot.templateName} (awaiting pick)`
                           : (job.package?.name ?? "Custom")}
-                    </div>
-                    <div class="text-[var(--color-ink-muted)]">
-                      {describeSchedule(job.paymentSchedule)}
+                      <div class="text-[var(--color-ink-muted)]">
+                        {describeSchedule(job.paymentSchedule)}
+                      </div>
                     </div>
                   </td>
-                  <td class="py-3 pr-3">
+                  <td data-label="Total" class="whitespace-nowrap tabular-nums">
                     {isAwaitingProposalSelection(job) && job.proposalSnapshot
                       ? proposalPriceRange(job.proposalSnapshot.options)
                       : formatCents(job.packageTotalCents)}
                   </td>
-                  <td class="py-3 pr-3 text-xs">
+                  <td data-hide-mobile class="text-xs">
                     {job.proposalViewCount > 0 ? (
                       <div>
                         <span class="font-medium text-sky-900">
@@ -126,8 +130,8 @@ const allJobs = await db.query.jobs.findMany({
                       </span>
                     )}
                   </td>
-                  <td class="py-3">
-                    <div class="flex flex-wrap items-center gap-1.5">
+                  <td data-aside>
+                    <div class="flex flex-wrap items-center justify-end gap-1.5 md:justify-start">
                       <span class:list={["status-pill", statusClass(job.status)]}>
                         {statusLabel(job.status)}
                       </span>

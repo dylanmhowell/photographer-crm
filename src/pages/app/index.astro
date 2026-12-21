@@ -1,9 +1,10 @@
 ---
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import Icon, { type IconName } from "../../components/Icon.astro";
 import AppLayout from "../../layouts/AppLayout.astro";
-import { inquiries, jobs } from "../../db/schema";
+import { bookings, inquiries, jobs } from "../../db/schema";
 import { formatCents } from "../../lib/money";
-import { describeSchedule } from "../../lib/payments-schedule";
+import { balanceDueCents } from "../../lib/payments-schedule";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 import { statusClass, statusLabel } from "../../lib/status";
 
@@ -11,134 +12,279 @@ const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { db, workspace } = auth;
-const [upcoming, newInquiries] = await Promise.all([
+const tz = workspace.timezone;
+const now = new Date();
+const startOfWindow = new Date(now.getTime() - 12 * 3_600_000);
+
+const [openJobs, newInquiries, upcomingCalls] = await Promise.all([
   db.query.jobs.findMany({
-    where: eq(jobs.workspaceId, workspace.id),
-    with: { client: true, payments: true, package: true },
+    where: and(
+      eq(jobs.workspaceId, workspace.id),
+      inArray(jobs.status, ["lead", "proposal", "contract_signed", "booked"]),
+    ),
+    columns: {
+      id: true,
+      title: true,
+      status: true,
+      eventDate: true,
+      packageTotalCents: true,
+      clientSignedAt: true,
+      photographerSignedAt: true,
+    },
+    with: { client: { columns: { name: true } }, payments: true },
     orderBy: [asc(jobs.eventDate)],
-    limit: 8,
   }),
   db.query.inquiries.findMany({
     where: and(eq(inquiries.workspaceId, workspace.id), eq(inquiries.status, "new")),
-    columns: { id: true, name: true, createdAt: true },
+    columns: { id: true, name: true, eventType: true, createdAt: true },
     orderBy: [desc(inquiries.createdAt)],
-    limit: 5,
+    limit: 6,
+  }),
+  db.query.bookings.findMany({
+    where: and(
+      eq(bookings.workspaceId, workspace.id),
+      ne(bookings.status, "cancelled"),
+      gte(bookings.startsAt, startOfWindow),
+    ),
+    columns: { id: true, startsAt: true, clientName: true, status: true },
+    with: { bookingType: { columns: { name: true } } },
+    orderBy: [asc(bookings.startsAt)],
+    limit: 6,
   }),
 ]);
 
-const openJobs = upcoming.filter((j) => !["completed", "cancelled"].includes(j.status));
+const committedJobs = openJobs.filter((j) => j.status === "booked" || j.status === "contract_signed");
 const bookedCount = openJobs.filter((j) => j.status === "booked").length;
-const proposalCount = openJobs.filter((j) =>
-  ["lead", "proposal", "contract_signed"].includes(j.status),
-).length;
+const proposalCount = openJobs.length - bookedCount;
+const outstandingCents = committedJobs.reduce(
+  (sum, job) => sum + balanceDueCents(job.packageTotalCents, job.payments),
+  0,
+);
 
-const expectedCents = openJobs.reduce((sum, job) => {
-  const paid = job.payments
-    .filter((p) => p.status === "completed")
-    .reduce((s, p) => s + p.amountCents, 0);
-  return sum + Math.max(job.packageTotalCents - paid, 0);
-}, 0);
+const fmt = (date: Date, opts: Intl.DateTimeFormatOptions) =>
+  date.toLocaleString("en-US", { timeZone: tz, ...opts });
+
+function timeAgo(date: Date) {
+  const minutes = Math.round((now.getTime() - date.getTime()) / 60_000);
+  if (minutes < 60) return `${Math.max(minutes, 1)} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+type Task = { href: string; icon: IconName; tone: string; title: string; detail: string };
+
+const tasks: Task[] = [
+  ...newInquiries.map((inq) => ({
+    href: `/app/inquiries/${encodeURIComponent(inq.id)}`,
+    icon: "inbox" as const,
+    tone: "bg-teal-50 text-teal-800",
+    title: `Reply to ${inq.name}`,
+    detail: [inq.eventType, `Inquired ${timeAgo(inq.createdAt)}`].filter(Boolean).join(" · "),
+  })),
+  ...committedJobs
+    .filter((job) => job.clientSignedAt && !job.photographerSignedAt)
+    .map((job) => ({
+      href: `/app/jobs/${job.id}`,
+      icon: "file" as const,
+      tone: "bg-sky-50 text-sky-800",
+      title: `Counter-sign ${job.client.name}'s contract`,
+      detail: `${job.title} · signed ${fmt(job.clientSignedAt!, { month: "short", day: "numeric" })}`,
+    })),
+  ...committedJobs.flatMap((job) =>
+    job.payments
+      .filter((p) => p.status !== "completed" && p.status !== "refunded" && p.dueAt && p.dueAt < now)
+      .map((p) => ({
+        href: `/app/jobs/${job.id}`,
+        icon: "clock" as const,
+        tone: "bg-rose-50 text-rose-800",
+        title: `${formatCents(p.amountCents)} overdue from ${job.client.name}`,
+        detail: `${p.kind[0]!.toUpperCase()}${p.kind.slice(1)} was due ${fmt(p.dueAt!, { month: "short", day: "numeric" })}`,
+      })),
+  ),
+];
+
+type Upcoming = {
+  key: string;
+  date: Date;
+  href: string;
+  title: string;
+  detail: string;
+  pill?: { label: string; className: string };
+};
+
+const upcoming: Upcoming[] = [
+  ...openJobs
+    .filter((job) => job.eventDate >= startOfWindow)
+    .slice(0, 6)
+    .map((job) => ({
+      key: `job-${job.id}`,
+      date: job.eventDate,
+      href: `/app/jobs/${job.id}`,
+      title: job.title,
+      detail: job.client.name,
+      pill: { label: statusLabel(job.status), className: statusClass(job.status) },
+    })),
+  ...upcomingCalls.map((call) => ({
+    key: `call-${call.id}`,
+    date: call.startsAt,
+    href: "/app/scheduling",
+    title: `${call.bookingType?.name ?? "Call"} with ${call.clientName}`,
+    detail: fmt(call.startsAt, { hour: "numeric", minute: "2-digit" }),
+    pill:
+      call.status === "requested"
+        ? { label: "requested", className: "bg-amber-100 text-amber-900" }
+        : undefined,
+  })),
+]
+  .sort((a, b) => a.date.getTime() - b.date.getTime())
+  .slice(0, 6);
+
+const hour = Number(fmt(now, { hour: "numeric", hourCycle: "h23" }));
+const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+const todayLabel = fmt(now, { weekday: "long", month: "long", day: "numeric" });
 ---
 
-<AppLayout title="Dashboard" workspaceName={workspace.businessName ?? workspace.name}>
+<AppLayout title="Today" workspaceName={workspace.businessName ?? workspace.name}>
   <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
     <div>
-      <h1 class="font-display text-3xl font-semibold tracking-tight">Dashboard</h1>
-      <p class="mt-1 text-[var(--color-ink-muted)]">
-        Weddings and portraits in one place — pick a package, send the link, get booked.
+      <h1 class="page-title">{greeting}</h1>
+      <p class="page-lede">
+        {todayLabel}.{" "}
+        {
+          openJobs.length > 0 && (
+            <>
+              You have{" "}
+              <a class="font-semibold text-[var(--color-ink)] hover:underline" href="/app/jobs">
+                {bookedCount} booked
+              </a>
+              {proposalCount > 0 && (
+                <>
+                  {" "}and{" "}
+                  <a class="font-semibold text-[var(--color-ink)] hover:underline" href="/app/jobs">
+                    {proposalCount} in progress
+                  </a>
+                </>
+              )}
+              {outstandingCents > 0 && (
+                <>
+                  , with{" "}
+                  <a class="font-semibold text-[var(--color-ink)] hover:underline" href="/app/reports">
+                    {formatCents(outstandingCents)}
+                  </a>{" "}
+                  still to collect
+                </>
+              )}
+              .
+            </>
+          )
+        }
       </p>
     </div>
-    <a class="btn btn-primary" href="/app/jobs/new">New job</a>
+    <a class="btn btn-primary" href="/app/jobs/new">
+      <Icon name="plus" class="size-4" />
+      New job
+    </a>
   </div>
 
-  {
-    newInquiries.length > 0 && (
-      <section class="panel mb-6 border-amber-200 bg-amber-50/70">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-lg font-semibold">
-              {newInquiries.length === 5 ? "5+" : newInquiries.length} new{" "}
-              {newInquiries.length === 1 ? "inquiry" : "inquiries"} ready to review
-            </h2>
-            <p class="text-sm text-[var(--color-ink-muted)]">
-              Replies are drafted with open call times. Check them over and hit send.
-            </p>
-          </div>
-          <a class="btn btn-primary" href="/app/inquiries">Review replies</a>
-        </div>
-        <ul class="mt-3 flex flex-wrap gap-2 text-sm">
-          {newInquiries.map((inq) => (
-            <li>
-              <a
-                class="inline-flex rounded-lg border border-amber-200 bg-white px-2.5 py-1 font-semibold hover:border-amber-400"
-                href={`/app/inquiries/${inq.id}`}
-              >
-                {inq.name}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </section>
-    )
-  }
-
-  <div class="mb-8 grid gap-4 sm:grid-cols-3">
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{bookedCount}</p>
-    </div>
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Open proposals</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{proposalCount}</p>
-    </div>
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Outstanding balance</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{formatCents(expectedCents)}</p>
-    </div>
-  </div>
-
-  <section class="panel">
-    <div class="mb-4 flex items-center justify-between gap-3">
-      <h2 class="text-lg font-semibold">Upcoming jobs</h2>
-      <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/jobs">View all</a>
-    </div>
-
-    {
-      openJobs.length === 0 ? (
-        <p class="text-[var(--color-ink-muted)]">
-          No jobs yet. Create a wedding or portrait job from a package.
-        </p>
-      ) : (
-        <ul class="divide-y divide-[var(--color-line)]">
-          {openJobs.map((job) => (
-            <li class="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div>
-                <a class="font-semibold hover:underline" href={`/app/jobs/${job.id}`}>
-                  {job.title}
+  <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+    <section class="panel min-w-0" aria-labelledby="needs-you">
+      <h2 id="needs-you" class="text-lg font-semibold">Needs you</h2>
+      {
+        tasks.length === 0 ? (
+          <p class="mt-2 text-[var(--color-ink-muted)]">
+            You're all caught up. New inquiries, contracts to counter-sign, and late payments will
+            show up here.
+          </p>
+        ) : (
+          <ul class="mt-2 divide-y divide-[var(--color-line)]">
+            {tasks.map((task) => (
+              <li>
+                <a
+                  href={task.href}
+                  class="group -mx-2 flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-black/[0.03]"
+                >
+                  <span class:list={["grid size-9 flex-none place-items-center rounded-full", task.tone]}>
+                    <Icon name={task.icon} class="size-[1.125rem]" />
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block font-semibold">{task.title}</span>
+                    <span class="block truncate text-sm text-[var(--color-ink-muted)]">
+                      {task.detail}
+                    </span>
+                  </span>
+                  <Icon
+                    name="chevron"
+                    class="size-4 flex-none text-[var(--color-ink-muted)] transition-transform group-hover:translate-x-0.5"
+                  />
                 </a>
-                <p class="text-sm text-[var(--color-ink-muted)]">
-                  <a class="hover:underline" href={`/app/clients/${job.client.id}`}>
-                    {job.client.name}
-                  </a>{" "}
-                  ·{" "}
-                  {job.eventDate.toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                    timeZone: workspace.timezone,
-                  })}
-                  {job.proposalSnapshot && !job.proposalSelection
-                    ? " · Awaiting package selection"
-                    : ` · ${describeSchedule(job.paymentSchedule)}`}
-                </p>
-              </div>
-              <span class:list={["status-pill", statusClass(job.status)]}>
-                {statusLabel(job.status)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )
-    }
-  </section>
+              </li>
+            ))}
+          </ul>
+        )
+      }
+      {
+        newInquiries.length === 6 && (
+          <a
+            class="mt-2 inline-block text-sm font-semibold text-[var(--color-accent)] hover:underline"
+            href="/app/inquiries"
+          >
+            See all new inquiries
+          </a>
+        )
+      }
+    </section>
+
+    <section class="panel min-w-0" aria-labelledby="coming-up">
+      <div class="flex items-baseline justify-between gap-3">
+        <h2 id="coming-up" class="text-lg font-semibold">Coming up</h2>
+        <a class="text-sm font-semibold text-[var(--color-accent)] hover:underline" href="/app/calendar">
+          Calendar
+        </a>
+      </div>
+      {
+        upcoming.length === 0 ? (
+          <p class="mt-2 text-[var(--color-ink-muted)]">
+            Nothing on the books yet.{" "}
+            <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/app/jobs/new">
+              Create a job
+            </a>{" "}
+            from one of your packages to get started.
+          </p>
+        ) : (
+          <ul class="mt-2 divide-y divide-[var(--color-line)]">
+            {upcoming.map((item) => (
+              <li>
+                <a
+                  href={item.href}
+                  class="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-black/[0.03]"
+                >
+                  <span class="w-10 flex-none text-center leading-none">
+                    <span class="block text-[0.6875rem] font-semibold uppercase text-[var(--color-ink-muted)]">
+                      {fmt(item.date, { month: "short" })}
+                    </span>
+                    <span class="mt-1 block font-display text-xl font-semibold tabular-nums">
+                      {fmt(item.date, { day: "numeric" })}
+                    </span>
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate font-semibold">{item.title}</span>
+                    <span class="block truncate text-sm text-[var(--color-ink-muted)]">
+                      {fmt(item.date, { weekday: "short" })} · {item.detail}
+                    </span>
+                  </span>
+                  {item.pill && (
+                    <span class:list={["status-pill flex-none", item.pill.className]}>
+                      {item.pill.label}
+                    </span>
+                  )}
+                </a>
+              </li>
+            ))}
+          </ul>
+        )
+      }
+    </section>
+  </div>
 </AppLayout>

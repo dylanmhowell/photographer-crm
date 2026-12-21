@@ -156,71 +156,64 @@ const maxMonthTotal = Math.max(1, ...inquiryMonths.map((m) => m.total));
 ---
 
 <AppLayout title="Reports" workspaceName={workspace.businessName ?? workspace.name}>
-  <section id="inquiries" class="mb-12">
-    <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 class="font-display text-3xl font-semibold tracking-tight">Inquiries</h1>
-        <p class="mt-1 text-[var(--color-ink-muted)]">
-          How many leads you get, where they come from, and how many book.
-        </p>
-      </div>
-      <div class="flex flex-wrap gap-1.5">
+  <div class="mb-8">
+    <h1 class="page-title">Reports</h1>
+    <p class="page-lede">Where your leads come from, how many book, and what's coming in.</p>
+  </div>
+
+  <section id="inquiries" class="mb-12 scroll-mt-6">
+    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <h2 class="font-display text-2xl font-semibold tracking-tight">Inquiries</h2>
+      <nav class="segmented" aria-label="Date range">
         {
           RANGES.map((r) => (
             <a
               href={`/app/reports?range=${r.key}#inquiries`}
-              class:list={[
-                "rounded-lg px-3 py-1.5 text-sm font-semibold",
-                activeRange.key === r.key
-                  ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
-                  : "border border-[var(--color-line)] bg-white/80 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
-              ]}
+              aria-current={activeRange.key === r.key ? "page" : undefined}
             >
               {r.label}
             </a>
           ))
         }
-      </div>
+      </nav>
     </div>
 
-    <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-      <div class="panel">
-        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Inquiries</p>
-        <p class="mt-2 font-display text-3xl font-semibold">{inquiryTotal}</p>
+    <dl class="stat-strip mb-4">
+      <div>
+        <dt>Inquiries</dt>
+        <dd>{inquiryTotal}</dd>
       </div>
-      <div class="panel">
-        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Median reply time</p>
-        <p class="mt-2 font-display text-3xl font-semibold">
-          {medianResponse == null ? "—" : formatHours(medianResponse)}
-        </p>
-        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">{pct(repliedCount, inquiryTotal)} replied</p>
+      <div>
+        <dt>Median reply</dt>
+        <dd>{medianResponse == null ? "—" : formatHours(medianResponse)}</dd>
+        <p>{pct(repliedCount, inquiryTotal)} replied</p>
       </div>
-      <div class="panel">
-        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Calls booked</p>
-        <p class="mt-2 font-display text-3xl font-semibold">{callCount}</p>
-        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">{pct(callCount, inquiryTotal)} of inquiries</p>
+      <div>
+        <dt>Calls booked</dt>
+        <dd>{callCount}</dd>
+        <p>{pct(callCount, inquiryTotal)} of inquiries</p>
       </div>
-      <div class="panel">
-        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked</p>
-        <p class="mt-2 font-display text-3xl font-semibold">{bookedInquiries.length}</p>
-        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">{pct(bookedInquiries.length, inquiryTotal)} conversion</p>
+      <div>
+        <dt>Booked</dt>
+        <dd>{bookedInquiries.length}</dd>
+        <p>{pct(bookedInquiries.length, inquiryTotal)} conversion</p>
       </div>
-      <div class="panel">
-        <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked value</p>
-        <p class="mt-2 font-display text-3xl font-semibold">{formatCents(bookedRevenue)}</p>
+      <div>
+        <dt>Booked value</dt>
+        <dd>{formatCents(bookedRevenue)}</dd>
       </div>
-    </div>
+    </dl>
 
     <div class="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-      <section class="panel">
-        <h2 class="mb-3 text-lg font-semibold">By source</h2>
+      <section class="panel overflow-x-auto">
+        <h3 class="mb-3 text-lg font-semibold">By source</h3>
         {
           sourceRows.length === 0 ? (
             <p class="text-sm text-[var(--color-ink-muted)]">
               No inquiries in this period yet. <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/app/inquiries">Connect your website form</a> to start tracking.
             </p>
           ) : (
-            <table class="w-full text-sm">
+            <table class="w-full min-w-[30rem] text-sm">
               <thead>
                 <tr class="text-left text-xs uppercase tracking-wide text-[var(--color-ink-muted)]">
                   <th class="pb-2 font-semibold">Source</th>
@@ -258,7 +251,7 @@ const maxMonthTotal = Math.max(1, ...inquiryMonths.map((m) => m.total));
 
       <section class="panel">
         <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 class="text-lg font-semibold">Last 12 months</h2>
+          <h3 class="text-lg font-semibold">Last 12 months</h3>
           <div class="flex gap-3 text-xs font-semibold">
             <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-stone-300"></span> Inquiries</span>
             <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-[var(--color-accent)]"></span> Booked</span>
@@ -284,23 +277,21 @@ const maxMonthTotal = Math.max(1, ...inquiryMonths.map((m) => m.total));
     </div>
   </section>
 
-  <div class="mb-8">
-    <h2 class="font-display text-3xl font-semibold tracking-tight">Income</h2>
-    <p class="mt-1 text-[var(--color-ink-muted)]">
-      Cash received vs expected from booked and open jobs.
-    </p>
+  <div class="mb-4">
+    <h2 class="font-display text-2xl font-semibold tracking-tight">Income</h2>
+    <p class="page-lede">Cash received vs expected from booked and open jobs.</p>
   </div>
 
-  <div class="mb-6 grid gap-4 sm:grid-cols-2">
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Received (all time)</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{formatCents(totalReceived)}</p>
+  <dl class="stat-strip mb-4">
+    <div>
+      <dt>Received (all time)</dt>
+      <dd>{formatCents(totalReceived)}</dd>
     </div>
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Expected (next months)</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{formatCents(totalExpected)}</p>
+    <div>
+      <dt>Expected (next months)</dt>
+      <dd>{formatCents(totalExpected)}</dd>
     </div>
-  </div>
+  </dl>
 
   <section class="panel">
     <div class="mb-4 flex flex-wrap gap-4 text-sm">

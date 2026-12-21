@@ -22,6 +22,8 @@
     background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
@@ -36,13 +38,49 @@
       var(--color-paper);
   }
 
+  ::selection {
+    background: color-mix(in oklab, var(--color-accent) 22%, white);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 0.375rem;
+  }
+
   a {
     color: inherit;
     text-decoration: none;
   }
+
+  a:hover {
+    text-underline-offset: 0.2em;
+  }
+
+  input,
+  select,
+  textarea {
+    accent-color: var(--color-accent);
+    caret-color: var(--color-accent);
+  }
+
+  /* iOS zooms the page when focusing inputs under 16px. */
+  @media (pointer: coarse) {
+    input,
+    select,
+    textarea {
+      font-size: max(16px, 1em) !important;
+    }
+  }
 }
 
 @layer components {
+  /* Single-column grids should shrink to the screen, not grow to their widest child. */
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .btn {
     display: inline-flex;
     align-items: center;
@@ -53,6 +91,12 @@
     font-size: 0.9375rem;
     font-weight: 600;
     transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+
+  @media (pointer: coarse) {
+    .btn {
+      min-height: 2.75rem;
+    }
   }
 
   .btn-primary {
@@ -95,6 +139,7 @@
     padding: 0.625rem 0.75rem;
     font: inherit;
     color: var(--color-ink);
+    min-width: 0;
   }
 
   .field input:focus,
@@ -111,6 +156,12 @@
     padding: 1.25rem;
   }
 
+  @media (max-width: 639px) {
+    .panel {
+      padding: 1rem;
+    }
+  }
+
   .status-pill {
     display: inline-flex;
     align-items: center;
@@ -120,5 +171,302 @@
     font-weight: 650;
     letter-spacing: 0.01em;
     text-transform: capitalize;
+    white-space: nowrap;
+  }
+
+  /* A row of key figures in one surface, instead of a card per number. */
+  .stat-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: 1rem;
+    background: color-mix(in oklab, var(--color-paper-elevated) 88%, white);
+  }
+
+  .stat-strip > div {
+    box-shadow: -1px -1px 0 var(--color-line);
+    padding: 0.875rem 1rem;
+  }
+
+  .stat-strip dt {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-ink-muted);
+  }
+
+  .stat-strip dd {
+    margin-top: 0.25rem;
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat-strip p {
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+  }
+
+  @media (max-width: 639px) {
+    .stat-strip > div:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .page-title {
+    font-family: var(--font-display);
+    font-size: clamp(1.75rem, 1.4rem + 1.2vw, 2.125rem);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    line-height: 1.15;
+    text-wrap: balance;
+  }
+
+  .page-lede {
+    margin-top: 0.375rem;
+    max-width: 60ch;
+    color: var(--color-ink-muted);
+  }
+
+  /* Filter tabs: a single row that scrolls sideways on narrow screens instead of wrapping. */
+  .segmented {
+    display: flex;
+    gap: 0.25rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline: -1rem;
+    padding-inline: 1rem;
+  }
+
+  .segmented::-webkit-scrollbar {
+    display: none;
+  }
+
+  @media (min-width: 640px) {
+    .segmented {
+      margin-inline: 0;
+      padding-inline: 0;
+      flex-wrap: wrap;
+    }
+  }
+
+  .segmented > a {
+    flex: none;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-line);
+    background: rgb(255 255 255 / 0.8);
+    padding: 0.4rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-ink-muted);
+    white-space: nowrap;
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+
+  .segmented > a:hover {
+    color: var(--color-ink);
+  }
+
+  .segmented > a[aria-current="page"] {
+    border-color: var(--color-ink);
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+
+  .segmented .count {
+    margin-left: 0.25rem;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+  }
+
+  .side-link {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--color-ink-muted);
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .side-link:hover {
+    background: rgb(0 0 0 / 0.04);
+    color: var(--color-ink);
+  }
+
+  .side-link[aria-current="page"] {
+    background: color-mix(in oklab, var(--color-accent) 11%, white);
+    color: var(--color-accent);
+  }
+
+  .app-body {
+    padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 1024px) {
+    .app-body {
+      padding-bottom: 0;
+    }
+  }
+
+  .tab-bar {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    border-top: 1px solid var(--color-line);
+    background: color-mix(in oklab, var(--color-paper-elevated) 92%, transparent);
+    backdrop-filter: saturate(1.4) blur(14px);
+    padding: 0.25rem max(0.25rem, env(safe-area-inset-right))
+      max(0.25rem, env(safe-area-inset-bottom)) max(0.25rem, env(safe-area-inset-left));
+  }
+
+  .tab-link {
+    display: flex;
+    min-height: 3.25rem;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    border-radius: 0.625rem;
+    font-size: 0.6875rem;
+    font-weight: 650;
+    color: var(--color-ink-muted);
+  }
+
+  .tab-link[aria-current="page"] {
+    color: var(--color-accent);
+  }
+
+  .tab-link:active {
+    background: rgb(0 0 0 / 0.04);
+  }
+
+  .more-sheet {
+    inset: auto 0 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 85dvh;
+    overflow-y: auto;
+    border: 0;
+    border-top: 1px solid var(--color-line);
+    border-radius: 1.25rem 1.25rem 0 0;
+    background: var(--color-paper-elevated);
+    color: var(--color-ink);
+    padding: 0 0 max(1rem, env(safe-area-inset-bottom));
+    box-shadow: 0 -12px 40px rgb(28 25 23 / 0.14);
+    transform: translateY(0);
+    transition:
+      transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+      overlay 260ms allow-discrete,
+      display 260ms allow-discrete;
+  }
+
+  @starting-style {
+    .more-sheet:popover-open {
+      transform: translateY(100%);
+    }
+  }
+
+  .more-sheet:not(:popover-open) {
+    transform: translateY(100%);
+  }
+
+  .more-sheet::backdrop {
+    background: rgb(28 25 23 / 0.32);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .more-sheet {
+      transition: none;
+    }
+  }
+
+  /* Tables that collapse into stacked rows on phones. Cells opt into a label with data-label. */
+  .data-table {
+    width: 100%;
+    text-align: left;
+    font-size: 0.875rem;
+  }
+
+  .data-table th {
+    padding: 0 0.75rem 0.75rem 0;
+    font-weight: 600;
+    color: var(--color-ink-muted);
+  }
+
+  .data-table td {
+    padding: 0.75rem 0.75rem 0.75rem 0;
+    vertical-align: top;
+  }
+
+  .data-table th:last-child,
+  .data-table td:last-child {
+    padding-right: 0;
+  }
+
+  .data-table tbody tr + tr,
+  .data-table thead + tbody tr:first-child {
+    border-top: 1px solid var(--color-line);
+  }
+
+  @media (max-width: 767px) {
+    .data-table thead {
+      display: none;
+    }
+
+    .data-table tbody tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.375rem 1rem;
+      padding: 0.875rem 0;
+    }
+
+    .data-table thead + tbody tr:first-child {
+      border-top: 0;
+      padding-top: 0;
+    }
+
+    .data-table td {
+      display: block;
+      order: 2;
+      padding: 0;
+    }
+
+    .data-table td[data-primary] {
+      order: 0;
+      flex: 1 1 60%;
+      min-width: 0;
+    }
+
+    .data-table td[data-aside] {
+      order: 1;
+      flex: none;
+    }
+
+    .data-table td[data-label] {
+      flex: 1 1 100%;
+      display: flex;
+      gap: 0.75rem;
+    }
+
+    .data-table td[data-label]::before {
+      content: attr(data-label);
+      flex: none;
+      width: 5.5rem;
+      color: var(--color-ink-muted);
+      font-weight: 600;
+    }
+
+    .data-table td[data-hide-mobile] {
+      display: none;
+    }
   }
 }

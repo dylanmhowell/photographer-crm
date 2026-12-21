@@ -115,10 +115,10 @@ const snippet = `<form action="${endpointUrl}" method="POST">
 <AppLayout title="Inquiries" workspaceName={workspace.businessName ?? workspace.name}>
   <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
     <div>
-      <h1 class="font-display text-3xl font-semibold tracking-tight">Inquiries</h1>
-      <p class="mt-1 text-[var(--color-ink-muted)]">
-        New leads arrive with a reply already drafted: date checked, 3 open call times picked.
-        Review, tweak if needed, and send.
+      <h1 class="page-title">Inquiries</h1>
+      <p class="page-lede">
+        Each new lead comes with a drafted reply and open call times. Review it and send.
+        {thisMonth > 0 && ` ${thisMonth} so far this month.`}
       </p>
     </div>
     <div class="flex items-center gap-2">
@@ -133,38 +133,19 @@ const snippet = `<form action="${endpointUrl}" method="POST">
     )
   }
 
-  <div class="mb-5 grid gap-4 sm:grid-cols-3">
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Waiting on you</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{counts.needs_reply}</p>
-    </div>
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">This month</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{thisMonth}</p>
-    </div>
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Booked (all time)</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{counts.booked}</p>
-    </div>
-  </div>
-
-  <div class="mb-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter inquiries">
+  <nav class="segmented mb-4" aria-label="Filter inquiries">
     {
       TABS.map((tab) => (
         <a
           href={`/app/inquiries?tab=${tab.key}`}
-          class:list={[
-            "rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors",
-            activeTab.key === tab.key
-              ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
-              : "border border-[var(--color-line)] bg-white/80 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
-          ]}
+          aria-current={activeTab.key === tab.key ? "page" : undefined}
         >
-          {tab.label} ({counts[tab.key]})
+          {tab.label}
+          <span class="count">{counts[tab.key]}</span>
         </a>
       ))
     }
-  </div>
+  </nav>
 
   <section class="panel mb-6">
     {

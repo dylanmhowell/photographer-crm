@@ -51,12 +51,10 @@ const filters = [
 <AppLayout title="Clients" workspaceName={workspace.businessName ?? workspace.name}>
   <div class="mb-8 flex flex-wrap items-end justify-between gap-4">
     <div>
-      <h1 class="font-display text-3xl font-semibold tracking-tight">Clients &amp; Leads</h1>
-      <p class="mt-1 text-[var(--color-ink-muted)]">
-        Quickly look up clients and leads, contact info, notes, and job history.
-      </p>
+      <h1 class="page-title">Clients &amp; Leads</h1>
+      <p class="page-lede">Contact details, notes, and job history for everyone you work with.</p>
     </div>
-    <a class="btn btn-primary" href="/app/clients/new">Add client / lead</a>
+    <a class="btn btn-primary" href="/app/clients/new">Add contact</a>
   </div>
 
   {
@@ -70,42 +68,19 @@ const filters = [
     )
   }
 
-  <div class="mb-6 grid gap-4 sm:grid-cols-3">
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Total contacts</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{allClients.length}</p>
-    </div>
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Clients</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{clientsCount}</p>
-    </div>
-    <div class="panel">
-      <p class="text-sm font-semibold text-[var(--color-ink-muted)]">Leads &amp; proposals</p>
-      <p class="mt-2 font-display text-3xl font-semibold">{leadsCount}</p>
-    </div>
-  </div>
-
-  <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-    <div class="inline-flex rounded-xl border border-[var(--color-line)] bg-[var(--color-paper-elevated)] p-1">
+  <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <nav class="segmented" aria-label="Filter contacts">
       {
         filters.map((item) => (
-          <a
-            href={filterHref(item.id)}
-            class:list={[
-              "rounded-lg px-3 py-1.5 text-sm font-semibold",
-              filter === item.id
-                ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
-                : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
-            ]}
-          >
-            {item.label}{" "}
-            <span class="opacity-75">({item.count})</span>
+          <a href={filterHref(item.id)} aria-current={filter === item.id ? "page" : undefined}>
+            {item.label}
+            <span class="count">{item.count}</span>
           </a>
         ))
       }
-    </div>
+    </nav>
 
-    <form class="flex flex-wrap items-center gap-2" method="GET" action="/app/clients">
+    <form class="flex items-center gap-2" method="GET" action="/app/clients" role="search">
       {filter !== "all" && <input type="hidden" name="filter" value={filter} />}
       <input
         type="search"
@@ -113,7 +88,7 @@ const filters = [
         value={query}
         placeholder="Search name, email, phone, notes…"
         aria-label="Search clients and leads"
-        class="w-64 max-w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)] focus:outline-2 focus:outline-[var(--color-accent)]"
+        class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm text-[var(--color-ink)] sm:w-64 sm:flex-none"
       />
       <button class="btn btn-secondary !py-2 text-sm" type="submit">Search</button>
       {
@@ -129,7 +104,7 @@ const filters = [
     </form>
   </div>
 
-  <div class="panel overflow-x-auto">
+  <div class="panel">
     {
       allClients.length === 0 ? (
         <div class="py-4">
@@ -154,20 +129,20 @@ const filters = [
           </a>
         </div>
       ) : (
-        <table class="w-full min-w-[44rem] text-left text-sm">
-          <thead class="text-[var(--color-ink-muted)]">
-            <tr class="border-b border-[var(--color-line)]">
-              <th class="pb-3 pr-3 font-semibold">Name</th>
-              <th class="pb-3 pr-3 font-semibold">Contact</th>
-              <th class="pb-3 pr-3 font-semibold">Type</th>
-              <th class="pb-3 pr-3 font-semibold">Jobs</th>
-              <th class="pb-3 font-semibold">Balance</th>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Contact</th>
+              <th>Type</th>
+              <th>Jobs</th>
+              <th>Balance</th>
             </tr>
           </thead>
           <tbody>
             {filtered.map((client) => (
-              <tr class="border-b border-[var(--color-line)] last:border-0">
-                <td class="py-3 pr-3 align-top">
+              <tr>
+                <td data-primary>
                   <a
                     class="font-semibold hover:underline"
                     href={`/app/clients/${client.id}`}
@@ -183,29 +158,27 @@ const filters = [
                     </p>
                   )}
                 </td>
-                <td class="py-3 pr-3 align-top">
-                  <div>
-                    <a
-                      class="hover:underline"
-                      href={`mailto:${client.email}`}
-                    >
+                <td data-label="Contact">
+                  <div class="min-w-0">
+                    <a class="block truncate hover:underline" href={`mailto:${client.email}`}>
                       {client.email}
                     </a>
-                  </div>
-                  {client.phone && (
-                    <div class="text-[var(--color-ink-muted)]">
-                      <a class="hover:underline" href={`tel:${client.phone}`}>
+                    {client.phone && (
+                      <a
+                        class="block text-[var(--color-ink-muted)] hover:underline"
+                        href={`tel:${client.phone}`}
+                      >
                         {client.phone}
                       </a>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </td>
-                <td class="py-3 pr-3 align-top">
+                <td data-aside>
                   <span class:list={["status-pill", clientStageClass(client.stage)]}>
                     {clientStageLabel(client.stage)}
                   </span>
                 </td>
-                <td class="py-3 pr-3 align-top">
+                <td data-label="Jobs">
                   {client.nextOrLatestJob ? (
                     <div>
                       <a
@@ -228,7 +201,7 @@ const filters = [
                     <span class="text-[var(--color-ink-muted)]">No jobs yet</span>
                   )}
                 </td>
-                <td class="py-3 align-top">
+                <td data-label="Balance" class="tabular-nums">
                   {client.totalBalanceCents > 0 ? (
                     <div>
                       <div class="font-semibold">{formatCents(client.totalBalanceCents)}</div>
