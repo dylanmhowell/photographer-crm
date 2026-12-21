@@ -56,10 +56,28 @@ Open [http://localhost:4321](http://localhost:4321), create an account, and you�
 
 ## Deploy (Cloudflare + Neon)
 
-1. `neon deploy` for Postgres + Neon Auth on your branch.
-2. Cloudflare Pages/Workers: deploy this Astro app (`npm run build`).
-3. Set secrets / vars from `.env.local` (including `NEON_AUTH_COOKIE_SECRET`, `APP_URL`), optional PayPal + Resend, `CRON_SECRET`.
-4. Schedule a daily HTTP cron (e.g. Cloudflare Cron Job or external) to:
+1. **Create your Neon database & auth branch:**
+   ```bash
+   npm i -g neon@latest
+   neon init -y --services postgres,auth
+   neon deploy
+   npm run db:push
+   ```
+2. **Configure Cloudflare deployment vars in `.env.local`** (gitignored — see `.env.example`):
+   - `CF_WORKER_NAME` — your Cloudflare Worker name (default: `simple-crm`)
+   - `CF_DOMAIN` — optional custom domain on Cloudflare DNS (e.g. `book.yourstudio.com`); leave blank to deploy to `*.workers.dev`
+   - `CF_SESSION_KV_ID` — optional existing KV namespace ID for Astro sessions (leave blank to auto-provision)
+   - App secrets: `NEON_AUTH_COOKIE_SECRET`, `APP_URL`, `PUBLIC_APP_URL`, `CRON_SECRET`, plus optional PayPal, Resend, SignWell, Twilio, and Google Calendar keys.
+3. **Build, deploy, and upload secrets:**
+   ```bash
+   npm run deploy
+   npx wrangler secret bulk .env.local --name <CF_WORKER_NAME>
+   ```
+4. **Trust your deployed URL in Neon Auth:**
+   ```bash
+   neon neon-auth domain add https://book.yourstudio.com
+   ```
+5. **Schedule a daily HTTP cron** (Cloudflare Cron Trigger or external) to:
 
 ```http
 POST /api/cron/daily
@@ -68,12 +86,20 @@ Authorization: Bearer <CRON_SECRET>
 
 (`GET /api/cron/daily` with the same `Authorization` header is also supported for backwards compatibility.)
 
+### Set up with an AI coding agent
+
+If you're using an AI coding assistant (Cursor, Claude Code, Codex, etc.), clone the repo and paste this prompt:
+
+> Set up this Simple CRM repo for my own photography studio on Neon + Cloudflare Workers.
+> My studio domain is `book.yourstudio.com` (or use `*.workers.dev` if I don't have one yet).
+> Walk me through signing into Neon and Cloudflare if needed, create `.env.local` from `.env.example` with `CF_WORKER_NAME`, `CF_DOMAIN`, and generated `NEON_AUTH_COOKIE_SECRET` / `CRON_SECRET`, push the schema (`npm run db:push`), deploy the Worker (`npm run deploy`), upload secrets, and add the domain to Neon Auth trusted domains.
+
 ## Custom domain
 
 Each self-hosted deployment can run on your own studio subdomain (for example `book.yourstudio.com` or `portal.yourstudio.com`) with no code changes:
 
 1. **Attach the Custom Domain in Cloudflare** (your domain’s DNS must be on Cloudflare):
-   - Add your hostname to `worker.domains` in `cloudflare.config.ts` (e.g. `domains: ["book.yourstudio.com"]`) and deploy with `npm run build && npx cf deploy --prebuilt` — or add it in the Cloudflare dashboard under **Workers & Pages → your Worker → Settings → Domains & Routes → Add → Custom Domain**.
+   - Set `CF_DOMAIN=book.yourstudio.com` in `.env.local` and deploy with `npm run deploy` — or add it in the Cloudflare dashboard under **Workers & Pages → your Worker → Settings → Domains & Routes → Add → Custom Domain**.
    - Cloudflare automatically creates the DNS record and provisions SSL.
 2. **Update Worker environment variables:**
    - Set `APP_URL` and `PUBLIC_APP_URL` to `https://book.yourstudio.com` in your Cloudflare Worker settings (or via `npx cf workers secrets bulk-edit`).
