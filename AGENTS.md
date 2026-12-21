@@ -10,12 +10,21 @@ Manage the background server with `astro dev stop`, `astro dev status`, and `ast
 
 ## Deployment
 
-Always deploy production (`simple-crm` on Cloudflare Workers) after merging a PR into `main` (unless the user explicitly asks to skip deploying):
+There are two Cloudflare Workers built from the same code, each with its own Neon branch and secrets:
+
+| Worker | URL | Neon branch | Deploy |
+|---|---|---|---|
+| `simple-crm` (studio, live) | `https://book.dylanmhowell.com` | `production` | `npm run deploy` |
+| `simple-crm-demo` (public demo, fake data) | `https://crm-demo.dylanmhowell.com` | `demo` | `npm run deploy:demo` |
+
+Always deploy both Workers after merging a PR into `main` (unless the user explicitly asks to skip deploying):
 
 1. Sync local `main` with `origin/main` (`git checkout main`, then `git pull --ff-only origin main`).
-2. If the PR modified `src/db/schema.ts` or `drizzle/`, apply schema changes to Neon first (`npm run db:push`).
-3. Build and deploy the Worker (`npm run build`, then `npx cf deploy --prebuilt`).
-4. Verify the deploy succeeds and share the deployed commit and live URL (`https://simple-crm.dylan-c0a.workers.dev`).
+2. If the PR modified `src/db/schema.ts` or `drizzle/`, apply schema changes to both Neon branches first (`npm run db:push`, then `npm run db:push:demo`).
+3. Build and deploy the studio (`npm run deploy`), then the demo (`npm run deploy:demo`). Run them one after the other; they share the build output directory.
+4. Verify both deploys succeed and share the deployed commit and live URLs.
+
+`npm run deploy:demo` and `npm run db:push:demo` read the gitignored `.env.demo` (demo branch connection strings and demo Worker secrets). Never enable `DEMO_*` secrets on the studio Worker.
 
 ## Documentation
 

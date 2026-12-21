@@ -68,6 +68,30 @@ Authorization: Bearer <CRON_SECRET>
 
 (`GET /api/cron/daily` with the same `Authorization` header is also supported for backwards compatibility.)
 
+## Custom domain
+
+Each self-hosted deployment can run on your own studio subdomain (for example `book.yourstudio.com` or `portal.yourstudio.com`) with no code changes:
+
+1. **Attach the Custom Domain in Cloudflare** (your domain’s DNS must be on Cloudflare):
+   - Add your hostname to `worker.domains` in `cloudflare.config.ts` (e.g. `domains: ["book.yourstudio.com"]`) and deploy with `npm run build && npx cf deploy --prebuilt` — or add it in the Cloudflare dashboard under **Workers & Pages → your Worker → Settings → Domains & Routes → Add → Custom Domain**.
+   - Cloudflare automatically creates the DNS record and provisions SSL.
+2. **Update Worker environment variables:**
+   - Set `APP_URL` and `PUBLIC_APP_URL` to `https://book.yourstudio.com` in your Cloudflare Worker settings (or via `npx cf workers secrets bulk-edit`).
+3. **Add the domain to Neon Auth:**
+   - Run `neon neon-auth domain add https://book.yourstudio.com` (or add it under **Neon Console → Auth → Trusted Domains**) so login and session cookies work on the custom domain.
+4. **Update external callbacks (if enabled):**
+   - **Google Calendar OAuth:** add `https://book.yourstudio.com/api/google/callback` as an authorized redirect URI.
+   - **Webhooks (SignWell / Resend / Gallery):** update webhook URLs to `https://book.yourstudio.com/api/webhooks/...`.
+
+### Running a public demo alongside your studio
+
+To share a demo without exposing your real studio, deploy a second Worker from the same code with its own Neon branch:
+
+1. Create a long-lived branch (`neon branches create --name demo --parent production`) and exempt it from the auto-expiry in `neon.ts`.
+2. Pull its connection strings into a gitignored `.env.demo` (`neon env pull --branch demo --file .env.demo -s postgres,auth`), then add `NEON_AUTH_COOKIE_SECRET`, `APP_URL`, `PUBLIC_APP_URL`, and the `DEMO_*` vars. Leave Resend, Twilio, and live PayPal keys out; keep `PAYPAL_MODE=sandbox` and `SIGNWELL_TEST_MODE=true`.
+3. `cloudflare.config.ts` switches Worker name and domain on `--mode demo`. Deploy with `npm run deploy:demo`, upload secrets with `npx wrangler secret bulk .env.demo --name simple-crm-demo`, and trust the demo domain on the branch (`neon neon-auth domain add https://crm-demo.yourstudio.com --branch demo`).
+4. Keep `DEMO_*` unset on your studio Worker so the demo card never appears on your real login page.
+
 ## Security & Multi-Studio Accounts
 
 ### Single-owner mode (default)
