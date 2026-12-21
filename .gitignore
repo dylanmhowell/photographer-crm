@@ -26,6 +26,9 @@ pnpm-debug.log*
 # jetbrains setting folder
 .idea/
 
+# personal, studio-specific agent rules (keep local)
+.cursor/rules/studio-deploy.mdc
+
 .wrangler/
 .cloudflare/output/
 .cloudflare/state/
