@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lt, ne } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import {
   bookings,
@@ -302,18 +302,23 @@ export async function computeAvailability(opts: {
     getExternalBusyIntervals(workspace, env, rangeStartUtc, rangeEndUtc),
   ]);
 
+  const bufferBeforeMs = Math.max(0, bookingType.bufferBeforeMinutes) * 60_000;
+  const bufferAfterMs = Math.max(0, bookingType.bufferAfterMinutes) * 60_000;
+
   const busyIntervals: BusyInterval[] = [...external.intervals];
 
+  // Expand existing CRM bookings by the type's trailing/leading buffer so back-to-back
+  // bookings respect bufferAfter (not just the new slot's bufferBefore).
   for (const b of existingBookings) {
     busyIntervals.push({
-      start: b.startsAt,
-      end: b.endsAt,
+      start: new Date(b.startsAt.getTime() - bufferBeforeMs),
+      end: new Date(b.endsAt.getTime() + bufferAfterMs),
       source: "Simple CRM booking",
     });
   }
 
   // Booked/completed jobs block the whole day for portrait sessions (e.g. a wedding day),
-  // and block a 2-hour window around their timestamp for calls if they have a non-midnight/noon time.
+  // and block a 2-hour window around their timestamp for calls.
   for (const j of existingJobs) {
     if (j.status !== "booked" && j.status !== "completed" && j.status !== "contract_signed") {
       continue;
@@ -339,14 +344,13 @@ export async function computeAvailability(opts: {
     startMs: b.start.getTime(),
     endMs: b.end.getTime(),
     allDay: Boolean(b.allDay) || b.end.getTime() - b.start.getTime() >= 20 * 3_600_000,
+    isCrmBooking: b.source === "Simple CRM booking",
   }));
 
   const minNoticeCutoffMs = now.getTime() + bookingType.minNoticeHours * 3_600_000;
   const maxAdvanceCutoffMs = now.getTime() + bookingType.maxAdvanceDays * 86_400_000;
   const durationMs = bookingType.durationMinutes * 60_000;
   const intervalMs = Math.max(5, bookingType.slotIntervalMinutes) * 60_000;
-  const bufferBeforeMs = Math.max(0, bookingType.bufferBeforeMinutes) * 60_000;
-  const bufferAfterMs = Math.max(0, bookingType.bufferAfterMinutes) * 60_000;
 
   const coordinates = resolveStudioCoordinates(workspace);
   const days: ComputedDayAvailability[] = [];
@@ -410,7 +414,7 @@ export async function computeAvailability(opts: {
         timeZone,
       ).getTime();
 
-      if (dayEndMs < minNoticeCutoffMs) {
+      if (dayEndMs < minNoticeCutoffMs || dayStartMs > maxAdvanceCutoffMs) {
         days.push({
           dateKey,
           dayKey,
@@ -505,9 +509,12 @@ export async function computeAvailability(opts: {
       if (cursorMs < minNoticeCutoffMs || cursorMs > maxAdvanceCutoffMs) {
         continue;
       }
-      if (
-        overlapsAny(cursorMs - bufferBeforeMs, slotEndMs + bufferAfterMs, busyMs)
-      ) {
+      const slotBusy = busyMs.some((b) =>
+        b.isCrmBooking
+          ? cursorMs < b.endMs && slotEndMs > b.startMs
+          : cursorMs - bufferBeforeMs < b.endMs && slotEndMs + bufferAfterMs > b.startMs,
+      );
+      if (slotBusy) {
         continue;
       }
       const sDate = new Date(cursorMs);
@@ -542,6 +549,109 @@ export async function computeAvailability(opts: {
   };
 }
 
+/**
+ * Batch-check whether each [startsAt, endsAt] slot is free against CRM bookings,
+ * booked CRM jobs, Google Calendar FreeBusy, and external iCal feeds using a single
+ * DB + external fetch across the union window.
+ */
+export async function checkSlotsAvailability(opts: {
+  db: Db;
+  env: AppEnv;
+  workspace: WorkspaceRow;
+  slots: { id: string; startsAt: Date; endsAt: Date }[];
+  bookingKind?: BookingType["kind"];
+  bufferBeforeMinutes?: number;
+  bufferAfterMinutes?: number;
+  excludeBookingId?: string;
+  skipExternal?: boolean;
+}): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>();
+  if (!opts.slots.length) return result;
+
+  const { db, env, workspace } = opts;
+  const timeZone = workspace.timezone || "America/Denver";
+  const bufBeforeMs = Math.max(0, opts.bufferBeforeMinutes ?? 0) * 60_000;
+  const bufAfterMs = Math.max(0, opts.bufferAfterMinutes ?? 0) * 60_000;
+  const maxBufMs = Math.max(bufBeforeMs, bufAfterMs);
+
+  let minStartMs = Number.POSITIVE_INFINITY;
+  let maxEndMs = Number.NEGATIVE_INFINITY;
+  for (const s of opts.slots) {
+    if (s.startsAt.getTime() < minStartMs) minStartMs = s.startsAt.getTime();
+    if (s.endsAt.getTime() > maxEndMs) maxEndMs = s.endsAt.getTime();
+  }
+
+  const queryStart = new Date(minStartMs - maxBufMs);
+  const queryEnd = new Date(maxEndMs + maxBufMs);
+
+  const [conflicts, committedJobs, external] = await Promise.all([
+    db.query.bookings.findMany({
+      where: and(
+        eq(bookings.workspaceId, workspace.id),
+        eq(bookings.status, "confirmed"),
+        lt(bookings.startsAt, queryEnd),
+        gt(bookings.endsAt, queryStart),
+      ),
+      columns: { id: true, startsAt: true, endsAt: true },
+    }),
+    db.query.jobs.findMany({
+      where: and(
+        eq(jobs.workspaceId, workspace.id),
+        inArray(jobs.status, ["booked", "completed", "contract_signed"]),
+        gte(jobs.eventDate, new Date(queryStart.getTime() - 86_400_000)),
+        lt(jobs.eventDate, new Date(queryEnd.getTime() + 86_400_000)),
+      ),
+      columns: { id: true, eventDate: true },
+    }),
+    opts.skipExternal
+      ? Promise.resolve({ intervals: [] as BusyInterval[], warnings: [] as string[] })
+      : getExternalBusyIntervals(workspace, env, queryStart, queryEnd),
+  ]);
+
+  const crmBookingBlocks = conflicts
+    .filter((c) => !opts.excludeBookingId || c.id !== opts.excludeBookingId)
+    .map((c) => ({
+      startMs: c.startsAt.getTime() - bufBeforeMs,
+      endMs: c.endsAt.getTime() + bufAfterMs,
+    }));
+
+  const externalAndJobBlocks: { startMs: number; endMs: number }[] = external.intervals.map(
+    (b) => ({
+      startMs: b.start.getTime(),
+      endMs: b.end.getTime(),
+    }),
+  );
+
+  for (const j of committedJobs) {
+    if (opts.bookingKind === "portrait") {
+      const jp = utcToZonedParts(j.eventDate, timeZone);
+      externalAndJobBlocks.push({
+        startMs: zonedWallTimeToUtc(jp.year, jp.month, jp.day, 0, 0, timeZone).getTime(),
+        endMs: zonedWallTimeToUtc(jp.year, jp.month, jp.day, 23, 59, timeZone).getTime(),
+      });
+    } else {
+      externalAndJobBlocks.push({
+        startMs: j.eventDate.getTime(),
+        endMs: j.eventDate.getTime() + 2 * 3_600_000,
+      });
+    }
+  }
+
+  for (const s of opts.slots) {
+    const startMs = s.startsAt.getTime();
+    const endMs = s.endsAt.getTime();
+    const blockedByBooking = overlapsAny(startMs, endMs, crmBookingBlocks);
+    const blockedByOther = overlapsAny(
+      startMs - bufBeforeMs,
+      endMs + bufAfterMs,
+      externalAndJobBlocks,
+    );
+    result.set(s.id, !blockedByBooking && !blockedByOther);
+  }
+
+  return result;
+}
+
 /** Check whether a specific [startsAt, endsAt] slot is still free (Google Calendar + CRM). */
 export async function isSlotAvailable(opts: {
   db: Db;
@@ -549,37 +659,24 @@ export async function isSlotAvailable(opts: {
   workspace: WorkspaceRow;
   startsAt: Date;
   endsAt: Date;
+  bookingKind?: BookingType["kind"];
   bufferBeforeMinutes?: number;
   bufferAfterMinutes?: number;
   excludeBookingId?: string;
+  skipExternal?: boolean;
 }): Promise<boolean> {
-  const { db, env, workspace, startsAt, endsAt } = opts;
-  const bufBeforeMs = (opts.bufferBeforeMinutes ?? 0) * 60_000;
-  const bufAfterMs = (opts.bufferAfterMinutes ?? 0) * 60_000;
-  const checkStart = new Date(startsAt.getTime() - bufBeforeMs);
-  const checkEnd = new Date(endsAt.getTime() + bufAfterMs);
-
-  const [conflicts, external] = await Promise.all([
-    db.query.bookings.findMany({
-      where: and(
-        eq(bookings.workspaceId, workspace.id),
-        eq(bookings.status, "confirmed"),
-        lt(bookings.startsAt, checkEnd),
-        gte(bookings.endsAt, checkStart),
-      ),
-      columns: { id: true },
-    }),
-    getExternalBusyIntervals(workspace, env, checkStart, checkEnd),
-  ]);
-
-  const remainingConflicts = opts.excludeBookingId
-    ? conflicts.filter((c) => c.id !== opts.excludeBookingId)
-    : conflicts;
-
-  if (remainingConflicts.length > 0) return false;
-  return !external.intervals.some(
-    (b) => b.start.getTime() < checkEnd.getTime() && b.end.getTime() > checkStart.getTime(),
-  );
+  const results = await checkSlotsAvailability({
+    db: opts.db,
+    env: opts.env,
+    workspace: opts.workspace,
+    slots: [{ id: "single", startsAt: opts.startsAt, endsAt: opts.endsAt }],
+    bookingKind: opts.bookingKind,
+    bufferBeforeMinutes: opts.bufferBeforeMinutes,
+    bufferAfterMinutes: opts.bufferAfterMinutes,
+    excludeBookingId: opts.excludeBookingId,
+    skipExternal: opts.skipExternal,
+  });
+  return results.get("single") ?? false;
 }
 
 /**
@@ -620,13 +717,14 @@ export async function createBookingRecord(opts: {
   let resolvedClientId = opts.clientId ?? null;
   let jobClientToken: string | null = null;
 
-  // Match an existing client by email if none provided.
+  // Match an existing client by email (case-insensitive) if none provided.
   if (!resolvedClientId) {
     const existingClient = await db.query.clients.findFirst({
       where: and(
         eq(clients.workspaceId, workspace.id),
-        eq(clients.email, opts.clientEmail.trim().toLowerCase()),
+        sql`lower(${clients.email}) = ${opts.clientEmail.trim().toLowerCase()}`,
       ),
+      columns: { id: true },
     });
     if (existingClient) {
       resolvedClientId = existingClient.id;
@@ -763,16 +861,20 @@ export async function createBookingRecord(opts: {
     env.APP_URL,
   ).toString();
 
-  // 1) Email client
-  try {
-    const clientSubject =
-      status === "confirmed"
-        ? `Confirmed: ${bookingType?.name ?? "Booking"} with ${studioName} (${formatDateHeadingInTz(startsAt, timeZone)})`
-        : `Request received: ${bookingType?.name ?? "Booking"} with ${studioName}`;
+  const emailTasks: Promise<unknown>[] = [];
 
-    const clientBodyHtml =
-      status === "confirmed"
-        ? `<p style="margin:0 0 12px;">Hi ${escapeHtml(opts.clientName)},</p>
+  // 1) Email client
+  emailTasks.push(
+    (async () => {
+      try {
+        const clientSubject =
+          status === "confirmed"
+            ? `Confirmed: ${bookingType?.name ?? "Booking"} with ${studioName} (${formatDateHeadingInTz(startsAt, timeZone)})`
+            : `Request received: ${bookingType?.name ?? "Booking"} with ${studioName}`;
+
+        const clientBodyHtml =
+          status === "confirmed"
+            ? `<p style="margin:0 0 12px;">Hi ${escapeHtml(opts.clientName)},</p>
 <p style="margin:0 0 12px;">Your <strong>${escapeHtml(bookingType?.name ?? "appointment")}</strong> with ${escapeHtml(studioName)} is confirmed!</p>
 <div style="margin:16px 0;padding:14px 16px;border-radius:10px;border:1px solid #e7e5e4;background:#ffffff;">
   <p style="margin:0 0 4px;font-weight:600;color:#1c1917;">${escapeHtml(whenLabel)} (${escapeHtml(timeZone)})</p>
@@ -780,37 +882,41 @@ export async function createBookingRecord(opts: {
 </div>
 ${portalUrl ? brandedPortalLink(portalUrl, "Continue to contract & payment", brand.accentColor) : ""}
 <p style="margin:16px 0 0;font-size:13px;color:#57534e;">A calendar invite is attached, or <a href="${escapeHtml(icsDownloadUrl)}" style="color:${brand.accentColor};">download the .ics file</a>.</p>`
-        : `<p style="margin:0 0 12px;">Hi ${escapeHtml(opts.clientName)},</p>
+            : `<p style="margin:0 0 12px;">Hi ${escapeHtml(opts.clientName)},</p>
 <p style="margin:0 0 12px;">Thanks for requesting a <strong>${escapeHtml(bookingType?.name ?? "date")}</strong> on <strong>${escapeHtml(formatDateHeadingInTz(startsAt, timeZone))}</strong>${opts.requestedDateLabel ? ` (${escapeHtml(opts.requestedDateLabel)})` : ""}.</p>
 <p style="margin:0;">We'll review our schedule and follow up shortly to confirm!</p>`;
 
-    await sendEmail(db, env, {
-      workspaceId: workspace.id,
-      jobId: resolvedJobId ?? undefined,
-      kind: status === "confirmed" ? "booking_confirmation" : "booking_request",
-      to: opts.clientEmail,
-      subject: clientSubject,
-      html: wrapBrandedEmailHtml({
-        brand,
-        studioName,
-        studioInfo: workspace,
-        bodyHtml: clientBodyHtml,
-      }),
-      attachments,
-    });
-  } catch (err) {
-    console.error("Failed to send client booking email", err);
-  }
+        await sendEmail(db, env, {
+          workspaceId: workspace.id,
+          jobId: resolvedJobId ?? undefined,
+          kind: status === "confirmed" ? "booking_confirmation" : "booking_request",
+          to: opts.clientEmail,
+          subject: clientSubject,
+          html: wrapBrandedEmailHtml({
+            brand,
+            studioName,
+            studioInfo: workspace,
+            bodyHtml: clientBodyHtml,
+          }),
+          attachments,
+        });
+      } catch (err) {
+        console.error("Failed to send client booking email", err);
+      }
+    })(),
+  );
 
   // 2) Notify studio owner
   if (workspace.contactEmail) {
-    try {
-      const manageUrl = new URL("/app/scheduling", env.APP_URL).toString();
-      const studioSubject =
-        status === "confirmed"
-          ? `New booking: ${opts.clientName} — ${bookingType?.name ?? "Appointment"}`
-          : `New date request: ${opts.clientName} — ${formatDateHeadingInTz(startsAt, timeZone)}`;
-      const studioBodyHtml = `<p style="margin:0 0 12px;"><strong>${escapeHtml(opts.clientName)}</strong> (${escapeHtml(opts.clientEmail)}${opts.clientPhone ? ` · ${escapeHtml(opts.clientPhone)}` : ""}) ${status === "confirmed" ? "booked" : "requested"} <strong>${escapeHtml(bookingType?.name ?? "an appointment")}</strong>.</p>
+    emailTasks.push(
+      (async () => {
+        try {
+          const manageUrl = new URL("/app/scheduling", env.APP_URL).toString();
+          const studioSubject =
+            status === "confirmed"
+              ? `New booking: ${opts.clientName} — ${bookingType?.name ?? "Appointment"}`
+              : `New date request: ${opts.clientName} — ${formatDateHeadingInTz(startsAt, timeZone)}`;
+          const studioBodyHtml = `<p style="margin:0 0 12px;"><strong>${escapeHtml(opts.clientName)}</strong> (${escapeHtml(opts.clientEmail)}${opts.clientPhone ? ` · ${escapeHtml(opts.clientPhone)}` : ""}) ${status === "confirmed" ? "booked" : "requested"} <strong>${escapeHtml(bookingType?.name ?? "an appointment")}</strong>.</p>
 <div style="margin:14px 0;padding:14px 16px;border-radius:10px;border:1px solid #e7e5e4;background:#ffffff;">
   <p style="margin:0 0 4px;font-weight:600;">${status === "confirmed" ? escapeHtml(whenLabel) : `${escapeHtml(formatDateHeadingInTz(startsAt, timeZone))} (By request)`}</p>
   ${opts.requestedDateLabel ? `<p style="margin:0 0 4px;font-size:14px;color:#57534e;">Preferred time: ${escapeHtml(opts.requestedDateLabel)}</p>` : ""}
@@ -818,23 +924,27 @@ ${portalUrl ? brandedPortalLink(portalUrl, "Continue to contract & payment", bra
 </div>
 ${brandedPortalLink(manageUrl, status === "confirmed" ? "View in Scheduling" : "Review & confirm request", brand.accentColor)}`;
 
-      await sendEmail(db, env, {
-        workspaceId: workspace.id,
-        jobId: resolvedJobId ?? undefined,
-        kind: status === "confirmed" ? "booking_confirmation" : "booking_request",
-        to: workspace.contactEmail,
-        subject: studioSubject,
-        html: wrapBrandedEmailHtml({
-          brand,
-          studioName,
-          bodyHtml: studioBodyHtml,
-        }),
-        attachments,
-      });
-    } catch (err) {
-      console.error("Failed to send studio booking notification", err);
-    }
+          await sendEmail(db, env, {
+            workspaceId: workspace.id,
+            jobId: resolvedJobId ?? undefined,
+            kind: status === "confirmed" ? "booking_confirmation" : "booking_request",
+            to: workspace.contactEmail!,
+            subject: studioSubject,
+            html: wrapBrandedEmailHtml({
+              brand,
+              studioName,
+              bodyHtml: studioBodyHtml,
+            }),
+            attachments,
+          });
+        } catch (err) {
+          console.error("Failed to send studio booking notification", err);
+        }
+      })(),
+    );
   }
+
+  await Promise.all(emailTasks);
 
   return { bookingId, cancelToken, jobClientToken, googleEventId };
 }
@@ -844,13 +954,18 @@ export async function getPrimaryCallBookingType(
   db: Db,
   workspaceId: string,
 ): Promise<BookingType | null> {
-  await ensureDefaultBookingTypes(db, workspaceId);
-  const all = await db.query.bookingTypes.findMany({
-    where: and(
-      eq(bookingTypes.workspaceId, workspaceId),
-      eq(bookingTypes.active, true),
-    ),
+  const existing = await db.query.bookingTypes.findMany({
+    where: eq(bookingTypes.workspaceId, workspaceId),
     orderBy: [asc(bookingTypes.sortOrder), asc(bookingTypes.createdAt)],
   });
-  return all.find((bt) => bt.kind === "call") ?? all[0] ?? null;
+  const list =
+    existing.length > 0
+      ? existing
+      : (await ensureDefaultBookingTypes(db, workspaceId),
+        await db.query.bookingTypes.findMany({
+          where: eq(bookingTypes.workspaceId, workspaceId),
+          orderBy: [asc(bookingTypes.sortOrder), asc(bookingTypes.createdAt)],
+        }));
+  const active = list.filter((bt) => bt.active);
+  return active.find((bt) => bt.kind === "call") ?? active[0] ?? null;
 }

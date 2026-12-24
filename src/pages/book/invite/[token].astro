@@ -9,7 +9,7 @@ import {
 } from "../../../lib/brand";
 import { resolveNotice } from "../../../lib/notices";
 import { getAppContext } from "../../../lib/request";
-import { isSlotAvailable } from "../../../lib/scheduling";
+import { checkSlotsAvailability } from "../../../lib/scheduling";
 import {
   formatDateHeadingInTz,
   formatFullDateTimeInTz,
@@ -31,7 +31,16 @@ const invite = await db.query.callSlotInvites.findFirst({
   },
 });
 
-const client = invite?.job?.client ?? invite?.inquiry?.client ?? null;
+const client =
+  invite?.job?.client ??
+  invite?.inquiry?.client ??
+  (invite?.inquiry
+    ? {
+        name: invite.inquiry.name,
+        email: invite.inquiry.email,
+        phone: invite.inquiry.phone,
+      }
+    : null);
 if (!invite || !invite.workspace || !client) {
   return new Response("Invitation not found", { status: 404 });
 }
@@ -44,32 +53,51 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const preselectedSlotId = Astro.url.searchParams.get("slot")?.trim() || "";
 
 const now = Date.now();
-const slotStatuses = invite.booking
-  ? []
-  : await Promise.all(
-      invite.slots.map(async (slot) => {
-        const start = new Date(slot.startsAt);
-        const end = new Date(slot.endsAt);
-        const inFuture = start.getTime() > now;
-        const available = inFuture
-          ? await isSlotAvailable({
-              db,
-              env,
-              workspace,
-              startsAt: start,
-              endsAt: end,
-              bufferBeforeMinutes: invite.bookingType?.bufferBeforeMinutes ?? 0,
-              bufferAfterMinutes: invite.bookingType?.bufferAfterMinutes ?? 15,
-            })
-          : false;
-        return {
-          ...slot,
-          available,
-          dateLabel: formatDateHeadingInTz(start, timeZone),
-          timeLabel: `${formatTimeInTz(start, timeZone)} – ${formatTimeInTz(end, timeZone)}`,
-        };
-      }),
-    );
+const isExpired = Boolean(invite.expiresAt && invite.expiresAt.getTime() < now);
+
+let slotStatuses: {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  available: boolean;
+  dateLabel: string;
+  timeLabel: string;
+}[] = [];
+
+if (!invite.booking) {
+  const futureSlots = isExpired
+    ? []
+    : invite.slots
+        .map((slot) => ({
+          id: slot.id,
+          startsAt: new Date(slot.startsAt),
+          endsAt: new Date(slot.endsAt),
+        }))
+        .filter((s) => s.startsAt.getTime() > now);
+
+  const availabilityMap = futureSlots.length
+    ? await checkSlotsAvailability({
+        db,
+        env,
+        workspace,
+        slots: futureSlots,
+        bookingKind: invite.bookingType?.kind ?? "call",
+        bufferBeforeMinutes: invite.bookingType?.bufferBeforeMinutes ?? 0,
+        bufferAfterMinutes: invite.bookingType?.bufferAfterMinutes ?? 15,
+      })
+    : new Map<string, boolean>();
+
+  slotStatuses = invite.slots.map((slot) => {
+    const start = new Date(slot.startsAt);
+    const end = new Date(slot.endsAt);
+    return {
+      ...slot,
+      available: !isExpired && (availabilityMap.get(slot.id) ?? false),
+      dateLabel: formatDateHeadingInTz(start, timeZone),
+      timeLabel: `${formatTimeInTz(start, timeZone)} – ${formatTimeInTz(end, timeZone)}`,
+    };
+  });
+}
 
 const defaultSlotId =
   slotStatuses.find((s) => s.id === preselectedSlotId && s.available)?.id ??

@@ -33,7 +33,9 @@ export const POST: APIRoute = async (context) => {
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
 
-  if (job.status === "cancelled" || job.status === "completed") {
+  // Allow payments on "completed" jobs too so clients can pay remaining balances to unlock
+  // payment-gated galleries after the shoot is marked completed.
+  if (job.status === "cancelled") {
     return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
   }
 

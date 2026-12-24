@@ -151,14 +151,17 @@ export const POST: APIRoute = async (context) => {
   }
 
   const endsAt = new Date(matchingSlot.endsAtIso);
+  // External calendars were just checked by computeAvailability; re-check DB conflicts right before insert.
   const stillFree = await isSlotAvailable({
     db,
     env,
     workspace,
     startsAt,
     endsAt,
+    bookingKind: bookingType.kind,
     bufferBeforeMinutes: bookingType.bufferBeforeMinutes,
     bufferAfterMinutes: bookingType.bufferAfterMinutes,
+    skipExternal: true,
   });
   if (!stillFree) {
     return context.redirect(`${basePath}?notice=booking_slot_unavailable`);

@@ -18,9 +18,24 @@ if (auth.redirected) return auth.response;
 const { db, workspace } = auth;
 const allJobs = await db.query.jobs.findMany({
   where: eq(jobs.workspaceId, workspace.id),
+  columns: {
+    id: true,
+    title: true,
+    status: true,
+    eventDate: true,
+    packageTotalCents: true,
+    paymentSchedule: true,
+    proposalSnapshot: true,
+    proposalSelection: true,
+    proposalViewCount: true,
+    proposalLastViewedAt: true,
+    galleryUrl: true,
+    gallerySharedAt: true,
+    galleryViewedAt: true,
+  },
   with: {
-    client: true,
-    package: true,
+    client: { columns: { id: true, name: true } },
+    package: { columns: { name: true } },
     emailLogs: {
       columns: {
         firstOpenedAt: true,

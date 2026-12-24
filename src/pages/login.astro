@@ -4,7 +4,6 @@ import { isDemoLoginEnabled } from "../lib/env";
 import { resolveError } from "../lib/notices";
 import { isSignupOpen } from "../lib/workspace";
 
-let signedIn = false;
 let configError = false;
 let signupOpen = false;
 let demoEnabled = false;
@@ -17,7 +16,6 @@ try {
   }
   signupOpen = await isSignupOpen(db, env);
   demoEnabled = isDemoLoginEnabled(env);
-  signedIn = false;
 } catch (error) {
   console.error("Login page configuration check failed", error);
   configError = true;
@@ -94,7 +92,7 @@ const error = resolveError(Astro.url.searchParams.get("error"));
       <button
         class:list={["btn", demoEnabled && !configError ? "btn-secondary" : "btn-primary"]}
         type="submit"
-        disabled={configError || signedIn}
+        disabled={configError}
       >
         Sign in
       </button>

@@ -24,6 +24,9 @@ export const POST: APIRoute = async (context) => {
     const lngRaw = String(form.get("longitude") ?? "").trim();
 
     if (latRaw || lngRaw) {
+      if (!latRaw || !lngRaw) {
+        return context.redirect("/app/scheduling?notice=invalid_coordinates");
+      }
       const lat = Number(latRaw);
       const lng = Number(lngRaw);
       if (

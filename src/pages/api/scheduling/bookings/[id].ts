@@ -54,13 +54,16 @@ export const POST: APIRoute = async (context) => {
 
     await db
       .update(bookings)
-      .set({ status: "cancelled", updatedAt: new Date() })
+      .set({ status: "cancelled", googleEventId: null, updatedAt: new Date() })
       .where(and(eq(bookings.id, booking.id), eq(bookings.workspaceId, workspace.id)));
 
     return context.redirect("/app/scheduling?notice=booking_cancelled");
   }
 
   if (action === "confirm") {
+    if (booking.status !== "requested") {
+      return context.redirect("/app/scheduling?notice=booking_confirmed");
+    }
     const timeZone = workspace.timezone || "America/Denver";
     let startsAt = booking.startsAt;
     let endsAt = booking.endsAt;

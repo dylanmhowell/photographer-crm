@@ -71,6 +71,13 @@
       "when": 1797824827232,
       "tag": "0009_inquiries",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798130186808,
+      "tag": "0010_performance_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 ---
-import { and, asc, desc, eq, gte, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte } from "drizzle-orm";
 import AppLayout from "../../../layouts/AppLayout.astro";
 import { bookings, bookingTypes } from "../../../db/schema";
 import {
@@ -50,59 +50,54 @@ const now = new Date();
 const timeZone = workspace.timezone || "America/Denver";
 const studioName = resolveStudioName(workspace);
 
-const [typesList, upcomingBookings, pendingRequests] = await Promise.all([
-  db.query.bookingTypes.findMany({
-    where: eq(bookingTypes.workspaceId, workspace.id),
-    with: { package: true },
-    orderBy: [asc(bookingTypes.sortOrder), asc(bookingTypes.createdAt)],
-  }),
-  db.query.bookings.findMany({
-    where: and(
-      eq(bookings.workspaceId, workspace.id),
-      eq(bookings.status, "confirmed"),
-      gte(bookings.endsAt, now),
-    ),
-    with: { bookingType: true, job: true },
-    orderBy: [asc(bookings.startsAt)],
-    limit: 30,
-  }),
-  db.query.bookings.findMany({
-    where: and(
-      eq(bookings.workspaceId, workspace.id),
-      eq(bookings.status, "requested"),
-      ne(bookings.status, "cancelled"),
-    ),
-    with: { bookingType: true },
-    orderBy: [desc(bookings.createdAt)],
-    limit: 20,
-  }),
-]);
-
-// Google Calendar status + calendar list if OAuth connected
 const googleOAuthConfigured = isGoogleCalendarOAuthConfigured(env);
 const googleConnected = Boolean(workspace.googleCalendarRefreshTokenEnc);
 const redirectUri = googleOAuthRedirectUri(env);
-let googleCalendars: GoogleCalendarItem[] = [];
-if (googleConnected && googleOAuthConfigured) {
-  const token = await getWorkspaceGoogleAccessToken(workspace, env);
-  if (token) {
-    googleCalendars = await listGoogleCalendars(token);
-  }
-}
+const externalFeeds = workspace.externalIcalUrls ?? [];
+const previewEnd = new Date(now.getTime() + 14 * 86_400_000);
+
+const [typesList, upcomingBookings, pendingRequests, googleCalendars, externalSync] =
+  await Promise.all([
+    db.query.bookingTypes.findMany({
+      where: eq(bookingTypes.workspaceId, workspace.id),
+      with: { package: true },
+      orderBy: [asc(bookingTypes.sortOrder), asc(bookingTypes.createdAt)],
+    }),
+    db.query.bookings.findMany({
+      where: and(
+        eq(bookings.workspaceId, workspace.id),
+        eq(bookings.status, "confirmed"),
+        gte(bookings.endsAt, now),
+      ),
+      with: { bookingType: true, job: true },
+      orderBy: [asc(bookings.startsAt)],
+      limit: 30,
+    }),
+    db.query.bookings.findMany({
+      where: and(
+        eq(bookings.workspaceId, workspace.id),
+        eq(bookings.status, "requested"),
+      ),
+      with: { bookingType: true },
+      orderBy: [desc(bookings.createdAt)],
+      limit: 20,
+    }),
+    googleConnected && googleOAuthConfigured
+      ? getWorkspaceGoogleAccessToken(workspace, env).then((token) =>
+          token ? listGoogleCalendars(token) : ([] as GoogleCalendarItem[]),
+        )
+      : Promise.resolve([] as GoogleCalendarItem[]),
+    googleConnected || externalFeeds.length > 0
+      ? getExternalBusyIntervals(workspace, env, now, previewEnd)
+      : Promise.resolve({ intervals: [], warnings: [] }),
+  ]);
+
 const selectedGoogleCalIds = new Set(
   workspace.googleCalendarSelectedIds?.length
     ? workspace.googleCalendarSelectedIds
     : ["primary"],
 );
 const writeGoogleCalId = workspace.googleCalendarWriteId || "primary";
-const externalFeeds = workspace.externalIcalUrls ?? [];
-
-// Preview upcoming busy events over next 14 days so the photographer can verify sync!
-const previewEnd = new Date(now.getTime() + 14 * 86_400_000);
-const externalSync =
-  googleConnected || externalFeeds.length > 0
-    ? await getExternalBusyIntervals(workspace, env, now, previewEnd)
-    : { intervals: [], warnings: [] };
 
 // Live 7-day sunset preview for portrait sessions (~90m before sunset, rounded to nearest 15m)
 const coords = resolveStudioCoordinates(workspace);

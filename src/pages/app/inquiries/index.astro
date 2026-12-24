@@ -22,6 +22,20 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 
 const rows = await db.query.inquiries.findMany({
   where: eq(inquiries.workspaceId, workspace.id),
+  columns: {
+    id: true,
+    name: true,
+    status: true,
+    eventType: true,
+    eventDate: true,
+    eventDateText: true,
+    dateCheck: true,
+    source: true,
+    createdAt: true,
+    smsFollowUpDueAt: true,
+    smsFollowUpSentAt: true,
+    jobId: true,
+  },
   with: { job: { columns: { id: true, status: true, title: true } } },
   orderBy: [desc(inquiries.createdAt)],
   limit: 500,
@@ -38,7 +52,7 @@ const TABS = [
 function inTab(tab: (typeof TABS)[number], row: (typeof rows)[number]): boolean {
   if (tab.key === "all") return row.status !== "spam";
   if (tab.key === "booked") return isInquiryBooked(row);
-  if (tab.key === "in_progress") {
+  if (tab.key === "needs_reply" || tab.key === "in_progress") {
     return (tab.statuses as readonly string[]).includes(row.status) && !isInquiryBooked(row);
   }
   return (tab.statuses as readonly string[]).includes(row.status);

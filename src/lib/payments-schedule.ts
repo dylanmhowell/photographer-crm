@@ -23,6 +23,9 @@ export function planPayments(
       : Math.round((totalCents * schedule.retainerValue) / 100);
 
   const finalCents = Math.max(totalCents - retainerCents, 0);
+  if (finalCents === 0) {
+    return [{ kind: "retainer", amountCents: retainerCents, dueAt: null }];
+  }
   const dueAt = addDays(eventDate, -schedule.finalDueDaysBefore);
 
   return [
@@ -49,7 +52,14 @@ export function nextOpenPayment<T extends { status: string; kind: string }>(
 ): T | undefined {
   const order = ["booking", "retainer", "final"] as const;
   return order
-    .map((kind) => payments.find((p) => p.kind === kind && p.status !== "completed"))
+    .map((kind) =>
+      payments.find(
+        (p) =>
+          p.kind === kind &&
+          p.status !== "completed" &&
+          p.status !== "refunded",
+      ),
+    )
     .find(Boolean);
 }
 

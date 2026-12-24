@@ -1,7 +1,7 @@
 import type { ExternalIcalFeed } from "../db/schema";
 import type { AppEnv } from "./env";
 import { parseIcsBusyIntervals, type BusyInterval } from "./ical";
-import { sanitizePublicHttpsUrl } from "./security";
+import { fetchPublicHttps, sanitizePublicHttpsUrl } from "./security";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -66,18 +66,28 @@ function base64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-async function deriveTokenKey(secret: string): Promise<CryptoKey> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`simple-crm:google-calendar-token:v1:${secret}`),
-  );
-  return crypto.subtle.importKey(
-    "raw",
-    digest,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
+const tokenKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function deriveTokenKey(secret: string): Promise<CryptoKey> {
+  let cached = tokenKeyCache.get(secret);
+  if (!cached) {
+    if (tokenKeyCache.size >= 8) tokenKeyCache.clear();
+    cached = (async () => {
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(`simple-crm:google-calendar-token:v1:${secret}`),
+      );
+      return crypto.subtle.importKey(
+        "raw",
+        digest,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"],
+      );
+    })();
+    tokenKeyCache.set(secret, cached);
+  }
+  return cached;
 }
 
 export async function encryptSecretToken(
@@ -163,10 +173,14 @@ export async function exchangeGoogleCodeForTokens(
   };
 }
 
+const GOOGLE_TOKEN_CACHE_MAX = 32;
+const googleAccessTokenCache = new Map<string, { token: string; expiresAt: number }>();
+const googleTokenInFlight = new Map<string, Promise<string | null>>();
+
 export async function refreshGoogleAccessToken(
   env: Pick<AppEnv, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET">,
   refreshToken: string,
-): Promise<string | null> {
+): Promise<{ accessToken: string; expiresInSeconds: number } | null> {
   if (!isGoogleCalendarOAuthConfigured(env)) return null;
   const body = new URLSearchParams({
     refresh_token: refreshToken,
@@ -184,8 +198,13 @@ export async function refreshGoogleAccessToken(
     console.error("Google refresh token failed", res.status);
     return null;
   }
-  const data = (await res.json()) as { access_token?: string };
-  return data.access_token ?? null;
+  const data = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!data.access_token) return null;
+  const expiresInSeconds =
+    typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in > 60
+      ? data.expires_in
+      : 3600;
+  return { accessToken: data.access_token, expiresInSeconds };
 }
 
 export async function getWorkspaceGoogleAccessToken(
@@ -195,14 +214,43 @@ export async function getWorkspaceGoogleAccessToken(
     "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "NEON_AUTH_COOKIE_SECRET"
   >,
 ): Promise<string | null> {
-  if (!workspace.googleCalendarRefreshTokenEnc) return null;
+  const enc = workspace.googleCalendarRefreshTokenEnc;
+  if (!enc) return null;
   if (!isGoogleCalendarOAuthConfigured(env)) return null;
-  const refreshToken = await decryptSecretToken(
-    workspace.googleCalendarRefreshTokenEnc,
-    env.NEON_AUTH_COOKIE_SECRET,
-  );
-  if (!refreshToken) return null;
-  return refreshGoogleAccessToken(env, refreshToken);
+
+  const now = Date.now();
+  const cached = googleAccessTokenCache.get(enc);
+  if (cached && cached.expiresAt > now) {
+    return cached.token;
+  }
+
+  const inflight = googleTokenInFlight.get(enc);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    const refreshToken = await decryptSecretToken(enc, env.NEON_AUTH_COOKIE_SECRET);
+    if (!refreshToken) return null;
+    const refreshed = await refreshGoogleAccessToken(env, refreshToken);
+    if (!refreshed) return null;
+
+    if (googleAccessTokenCache.size >= GOOGLE_TOKEN_CACHE_MAX) {
+      googleAccessTokenCache.clear();
+    }
+    // Keep a 5-minute safety margin before Google token expiry.
+    const ttlMs = Math.max(30_000, (refreshed.expiresInSeconds - 300) * 1000);
+    googleAccessTokenCache.set(enc, {
+      token: refreshed.accessToken,
+      expiresAt: Date.now() + ttlMs,
+    });
+    return refreshed.accessToken;
+  })();
+
+  googleTokenInFlight.set(enc, promise);
+  try {
+    return await promise;
+  } finally {
+    googleTokenInFlight.delete(enc);
+  }
 }
 
 export async function listGoogleCalendars(
@@ -351,6 +399,7 @@ export async function deleteGoogleCalendarEvent(
 const ICAL_CACHE_TTL_MS = 60_000;
 const ICAL_CACHE_MAX_ENTRIES = 60;
 const icalFeedCache = new Map<string, { text: string; fetchedAt: number }>();
+const icalInFlight = new Map<string, Promise<string | null>>();
 
 async function fetchIcsFeedText(url: string): Promise<string | null> {
   const safeUrl = sanitizePublicHttpsUrl(url);
@@ -362,28 +411,40 @@ async function fetchIcsFeedText(url: string): Promise<string | null> {
     return cached.text;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(safeUrl, {
-      signal: controller.signal,
-      headers: { Accept: "text/calendar, text/plain;q=0.9, */*;q=0.1" },
-    });
-    if (!res.ok) return null;
-    const text = await res.text();
-    // Guard against unexpectedly huge feeds in a Workers isolate.
-    if (text.length > 2_000_000) return null;
+  const inflight = icalInFlight.get(safeUrl);
+  if (inflight) return inflight;
 
-    if (icalFeedCache.size >= ICAL_CACHE_MAX_ENTRIES) {
-      const oldestKey = icalFeedCache.keys().next().value;
-      if (oldestKey) icalFeedCache.delete(oldestKey);
+  const promise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const fetched = await fetchPublicHttps(safeUrl, {
+        signal: controller.signal,
+        headers: { Accept: "text/calendar, text/plain;q=0.9, */*;q=0.1" },
+      });
+      if (!fetched || !fetched.response.ok) return null;
+      const text = await fetched.response.text();
+      // Guard against unexpectedly huge feeds in a Workers isolate.
+      if (text.length > 2_000_000) return null;
+
+      if (icalFeedCache.size >= ICAL_CACHE_MAX_ENTRIES) {
+        const oldestKey = icalFeedCache.keys().next().value;
+        if (oldestKey) icalFeedCache.delete(oldestKey);
+      }
+      icalFeedCache.set(safeUrl, { text, fetchedAt: Date.now() });
+      return text;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
-    icalFeedCache.set(safeUrl, { text, fetchedAt: now });
-    return text;
-  } catch {
-    return null;
+  })();
+
+  icalInFlight.set(safeUrl, promise);
+  try {
+    return await promise;
   } finally {
-    clearTimeout(timer);
+    icalInFlight.delete(safeUrl);
   }
 }
 

@@ -181,12 +181,14 @@ export const bookingStatusEnum = pgEnum("booking_status", [
 
 // --- App domain ---
 
-export const workspaces = pgTable("workspaces", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  /** Neon Auth user id (neon_auth.user) */
-  ownerUserId: text("owner_user_id").notNull(),
+export const workspaces = pgTable(
+  "workspaces",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    /** Neon Auth user id (neon_auth.user) */
+    ownerUserId: text("owner_user_id").notNull(),
   timezone: text("timezone").notNull().default("America/Denver"),
   /** Display studio name (e.g. "Dylan M Howell Photography") */
   businessName: text("business_name"),
@@ -238,72 +240,89 @@ export const workspaces = pgTable("workspaces", {
   externalIcalUrls: jsonb("external_ical_urls").$type<ExternalIcalFeed[]>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+  },
+  (t) => [index("workspaces_owner_user_id_idx").on(t.ownerUserId)],
+);
 
-export const packages = pgTable("packages", {
-  id: text("id").primaryKey(),
-  workspaceId: text("workspace_id")
-    .notNull()
-    .references(() => workspaces.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  description: text("description"),
-  /** wedding | portrait | other — for filtering, not payment logic */
-  category: text("category").notNull().default("other"),
-  /** Default package total in cents */
-  priceCents: integer("price_cents").notNull(),
-  paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
-  automations: jsonb("automations").$type<PackageAutomations>().notNull(),
-  contractBody: text("contract_body"),
-  questionnaireTemplate: jsonb("questionnaire_template").$type<
-    { id: string; label: string; type: "text" | "textarea" | "select"; options?: string[] }[]
-  >(),
-  active: boolean("active").notNull().default(true),
-  sortOrder: integer("sort_order").notNull().default(0),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const packages = pgTable(
+  "packages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** wedding | portrait | other — for filtering, not payment logic */
+    category: text("category").notNull().default("other"),
+    /** Default package total in cents */
+    priceCents: integer("price_cents").notNull(),
+    paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
+    automations: jsonb("automations").$type<PackageAutomations>().notNull(),
+    contractBody: text("contract_body"),
+    questionnaireTemplate: jsonb("questionnaire_template").$type<
+      { id: string; label: string; type: "text" | "textarea" | "select"; options?: string[] }[]
+    >(),
+    active: boolean("active").notNull().default(true),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("packages_workspace_sort_idx").on(t.workspaceId, t.sortOrder)],
+);
 
-export const proposalTemplates = pgTable("proposal_templates", {
-  id: text("id").primaryKey(),
-  workspaceId: text("workspace_id")
-    .notNull()
-    .references(() => workspaces.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  intro: text("intro"),
-  packageSectionTitle: text("package_section_title")
-    .notNull()
-    .default("Choose your package"),
-  addonsSectionTitle: text("addons_section_title")
-    .notNull()
-    .default("Optional add-ons"),
-  options: jsonb("options").$type<ProposalPackageOption[]>().notNull(),
-  addons: jsonb("addons").$type<ProposalAddonOption[]>().notNull().default([]),
-  paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
-  automations: jsonb("automations").$type<PackageAutomations>().notNull(),
-  contractBody: text("contract_body"),
-  questionnaireTemplate: jsonb("questionnaire_template").$type<
-    { id: string; label: string; type: "text" | "textarea" | "select"; options?: string[] }[]
-  >(),
-  active: boolean("active").notNull().default(true),
-  sortOrder: integer("sort_order").notNull().default(0),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const proposalTemplates = pgTable(
+  "proposal_templates",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    intro: text("intro"),
+    packageSectionTitle: text("package_section_title")
+      .notNull()
+      .default("Choose your package"),
+    addonsSectionTitle: text("addons_section_title")
+      .notNull()
+      .default("Optional add-ons"),
+    options: jsonb("options").$type<ProposalPackageOption[]>().notNull(),
+    addons: jsonb("addons").$type<ProposalAddonOption[]>().notNull().default([]),
+    paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
+    automations: jsonb("automations").$type<PackageAutomations>().notNull(),
+    contractBody: text("contract_body"),
+    questionnaireTemplate: jsonb("questionnaire_template").$type<
+      { id: string; label: string; type: "text" | "textarea" | "select"; options?: string[] }[]
+    >(),
+    active: boolean("active").notNull().default(true),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("proposal_templates_workspace_sort_idx").on(t.workspaceId, t.sortOrder)],
+);
 
-export const clients = pgTable("clients", {
-  id: text("id").primaryKey(),
-  workspaceId: text("workspace_id")
-    .notNull()
-    .references(() => workspaces.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  email: text("email").notNull(),
-  phone: text("phone"),
-  secondaryName: text("secondary_name"),
-  secondaryEmail: text("secondary_email"),
-  notes: text("notes"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const clients = pgTable(
+  "clients",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    phone: text("phone"),
+    secondaryName: text("secondary_name"),
+    secondaryEmail: text("secondary_email"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("clients_workspace_updated_at_idx").on(t.workspaceId, t.updatedAt),
+    index("clients_workspace_email_idx").on(t.workspaceId, t.email),
+  ],
+);
 
 export const jobs = pgTable(
   "jobs",
@@ -385,28 +404,41 @@ export const jobs = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("jobs_client_token_idx").on(t.clientToken)],
+  (t) => [
+    uniqueIndex("jobs_client_token_idx").on(t.clientToken),
+    index("jobs_workspace_event_date_idx").on(t.workspaceId, t.eventDate),
+    index("jobs_workspace_status_idx").on(t.workspaceId, t.status),
+    index("jobs_client_id_idx").on(t.clientId),
+    index("jobs_signwell_document_id_idx").on(t.signwellDocumentId),
+  ],
 );
 
-export const payments = pgTable("payments", {
-  id: text("id").primaryKey(),
-  workspaceId: text("workspace_id")
-    .notNull()
-    .references(() => workspaces.id, { onDelete: "cascade" }),
-  jobId: text("job_id")
-    .notNull()
-    .references(() => jobs.id, { onDelete: "cascade" }),
-  kind: paymentKindEnum("kind").notNull(),
-  status: paymentStatusEnum("status").notNull().default("pending"),
-  amountCents: integer("amount_cents").notNull(),
-  dueAt: timestamp("due_at", { withTimezone: true }),
-  paidAt: timestamp("paid_at", { withTimezone: true }),
-  provider: text("provider").notNull().default("paypal"),
-  providerOrderId: text("provider_order_id"),
-  providerCaptureId: text("provider_capture_id"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const payments = pgTable(
+  "payments",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    kind: paymentKindEnum("kind").notNull(),
+    status: paymentStatusEnum("status").notNull().default("pending"),
+    amountCents: integer("amount_cents").notNull(),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    provider: text("provider").notNull().default("paypal"),
+    providerOrderId: text("provider_order_id"),
+    providerCaptureId: text("provider_capture_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("payments_job_id_idx").on(t.jobId),
+    index("payments_workspace_status_idx").on(t.workspaceId, t.status),
+  ],
+);
 
 export const emailLog = pgTable(
   "email_log",
@@ -435,6 +467,7 @@ export const emailLog = pgTable(
   (t) => [
     index("email_log_provider_message_id_idx").on(t.providerMessageId),
     index("email_log_job_id_sent_at_idx").on(t.jobId, t.sentAt),
+    index("email_log_workspace_job_sent_at_idx").on(t.workspaceId, t.jobId, t.sentAt),
   ],
 );
 
@@ -571,6 +604,8 @@ export const bookings = pgTable(
   (t) => [
     uniqueIndex("bookings_cancel_token_idx").on(t.cancelToken),
     index("bookings_workspace_starts_at_idx").on(t.workspaceId, t.startsAt),
+    index("bookings_workspace_status_starts_at_idx").on(t.workspaceId, t.status, t.startsAt),
+    index("bookings_job_id_idx").on(t.jobId),
   ],
 );
 
@@ -626,6 +661,7 @@ export const inquiries = pgTable(
   },
   (t) => [
     index("inquiries_workspace_created_at_idx").on(t.workspaceId, t.createdAt),
+    index("inquiries_workspace_status_created_at_idx").on(t.workspaceId, t.status, t.createdAt),
     index("inquiries_job_id_idx").on(t.jobId),
     index("inquiries_sms_follow_up_due_idx").on(t.smsFollowUpDueAt),
   ],
@@ -660,12 +696,11 @@ export const callSlotInvites = pgTable(
   (t) => [
     uniqueIndex("call_slot_invites_token_idx").on(t.token),
     index("call_slot_invites_job_id_idx").on(t.jobId, t.createdAt),
+    index("call_slot_invites_inquiry_id_idx").on(t.inquiryId, t.createdAt),
   ],
 );
 
 export type BookingType = typeof bookingTypes.$inferSelect;
-export type Booking = typeof bookings.$inferSelect;
-export type CallSlotInvite = typeof callSlotInvites.$inferSelect;
 
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   packages: many(packages),

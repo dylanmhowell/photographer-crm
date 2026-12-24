@@ -40,7 +40,10 @@ export const POST: APIRoute = async (context) => {
     );
   }
 
-  const template = job.package?.questionnaireTemplate ?? DEFAULT_QUESTIONNAIRE;
+  const template =
+    job.proposalSnapshot?.questionnaireTemplate ??
+    job.package?.questionnaireTemplate ??
+    DEFAULT_QUESTIONNAIRE;
   const allowedIds = new Set(template.map((q) => q.id));
 
   const form = await context.request.formData();

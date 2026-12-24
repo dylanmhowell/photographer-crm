@@ -47,16 +47,20 @@ async function readPayload(request: Request): Promise<Record<string, string> | n
   }
 }
 
-/** Only bounce back to the studio's own site (or any https page when no website is set). */
-function safeRedirect(raw: string | undefined, websiteUrl: string | null): string | null {
+/** Only bounce back to an HTTPS page on the studio's configured website (prevents open redirects). */
+export function safeIntakeRedirect(
+  raw: string | undefined,
+  websiteUrl: string | null,
+): string | null {
   if (!raw) return null;
+  const site = normalizeWebsiteUrl(websiteUrl);
+  if (!site) return null;
   try {
     const target = new URL(raw);
-    if (target.protocol !== "https:" && target.protocol !== "http:") return null;
-    const site = normalizeWebsiteUrl(websiteUrl);
-    if (!site) return target.protocol === "https:" ? target.toString() : null;
-    const siteHost = new URL(site).hostname.replace(/^www\./, "");
-    const host = target.hostname.replace(/^www\./, "");
+    if (target.protocol !== "https:") return null;
+    if (target.username || target.password) return null;
+    const siteHost = new URL(site).hostname.toLowerCase().replace(/^www\./, "");
+    const host = target.hostname.toLowerCase().replace(/^www\./, "");
     return host === siteHost || host.endsWith(`.${siteHost}`) ? target.toString() : null;
   } catch {
     return null;
@@ -107,7 +111,7 @@ export const POST: APIRoute = async (context) => {
   if (!payload) return fail(400, "invalid_body", "We couldn't read your submission. Please try again.");
 
   const redirectRaw = REDIRECT_FIELDS.map((f) => payload[f]).find(Boolean);
-  const redirectTo = safeRedirect(redirectRaw, workspace.websiteUrl);
+  const redirectTo = safeIntakeRedirect(redirectRaw, workspace.websiteUrl);
   const studioName = resolveStudioName(workspace);
   const success = () => {
     if (json) return Response.json({ ok: true }, { headers: CORS_HEADERS });

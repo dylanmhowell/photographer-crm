@@ -2,7 +2,7 @@ import type { APIContext, AstroGlobal } from "astro";
 import { and, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { jobs, proposalEvents, type ProposalEventType } from "../db/schema";
-import { getNeonSessionUser } from "./auth";
+import { getNeonSessionUser, hasAuthSessionCookie } from "./auth";
 import type { AppEnv } from "./env";
 import { createId } from "./id";
 import { formatCents } from "./money";
@@ -33,7 +33,7 @@ export async function isWorkspaceOwnerRequest(
   env: AppEnv,
   ownerUserId: string,
 ): Promise<boolean> {
-  if (!ctx.request.headers.get("cookie")) return false;
+  if (!hasAuthSessionCookie(ctx.request.headers.get("cookie"))) return false;
   try {
     const user = await getNeonSessionUser(ctx, env);
     return Boolean(user && user.id === ownerUserId);
@@ -348,12 +348,20 @@ export function emailKindLabel(kind: string): string {
   }
 }
 
+const studioDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function formatStudioDateTime(date: Date, timeZone: string): string {
-  return date.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-  });
+  let fmt = studioDateTimeFormatters.get(timeZone);
+  if (!fmt) {
+    if (studioDateTimeFormatters.size >= 32) studioDateTimeFormatters.clear();
+    fmt = new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone,
+    });
+    studioDateTimeFormatters.set(timeZone, fmt);
+  }
+  return fmt.format(date);
 }

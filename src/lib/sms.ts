@@ -16,7 +16,7 @@ export function normalizePhone(raw: string | null | undefined): string | null {
   if (!trimmed) return null;
   if (trimmed.startsWith("+")) {
     const digits = trimmed.slice(1).replace(/\D/g, "");
-    return digits.length >= 10 ? `+${digits}` : null;
+    return digits.length >= 10 && digits.length <= 15 ? `+${digits}` : null;
   }
   const digits = trimmed.replace(/\D/g, "");
   if (digits.length === 10) return `+1${digits}`;

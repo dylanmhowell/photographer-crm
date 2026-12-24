@@ -8,7 +8,7 @@ import {
 import { sendEmail } from "./email";
 import type { AppEnv } from "./env";
 import { balanceDueCents } from "./payments-schedule";
-import { escapeHtml, sanitizePublicHttpsUrl } from "./security";
+import { escapeHtml, fetchPublicHttps, sanitizePublicHttpsUrl } from "./security";
 import { sendSms } from "./sms";
 import type { WorkspaceStudioInfo } from "./studio";
 import {
@@ -34,8 +34,6 @@ export type GalleryProviderMeta = {
   name: string;
   urlPlaceholder: string;
   hostPatterns: readonly string[];
-  supportsPassword: boolean;
-  supportsDownloadPin: boolean;
   automationHint: string;
 };
 
@@ -45,8 +43,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "Pic-Time",
     urlPlaceholder: "https://yourstudio.pic-time.com/client-gallery",
     hostPatterns: ["pic-time.com"],
-    supportsPassword: true,
-    supportsDownloadPin: true,
     automationHint:
       "Pic-Time does not provide a public REST API. Paste any Pic-Time link (including custom domains) or connect Pic-Time's Zapier trigger to /api/webhooks/gallery.",
   },
@@ -55,8 +51,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "Pixieset",
     urlPlaceholder: "https://yourstudio.pixieset.com/client-gallery/",
     hostPatterns: ["pixieset.com"],
-    supportsPassword: true,
-    supportsDownloadPin: true,
     automationHint:
       "Paste the Pixieset collection link along with any optional password or download PIN.",
   },
@@ -65,8 +59,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "ShootProof",
     urlPlaceholder: "https://yourstudio.shootproof.com/gallery/...",
     hostPatterns: ["shootproof.com"],
-    supportsPassword: true,
-    supportsDownloadPin: true,
     automationHint:
       "Paste the ShootProof gallery link and optional access password or download PIN.",
   },
@@ -75,8 +67,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "CloudSpot",
     urlPlaceholder: "https://yourstudio.cloudspot.io/gallery/...",
     hostPatterns: ["cloudspot.io"],
-    supportsPassword: true,
-    supportsDownloadPin: true,
     automationHint:
       "Paste the CloudSpot gallery link and optional download PIN.",
   },
@@ -85,8 +75,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "SmugMug",
     urlPlaceholder: "https://yourstudio.smugmug.com/...",
     hostPatterns: ["smugmug.com"],
-    supportsPassword: true,
-    supportsDownloadPin: false,
     automationHint:
       "Paste your SmugMug gallery URL and optional gallery password.",
   },
@@ -95,8 +83,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "Pass Gallery",
     urlPlaceholder: "https://yourstudio.passgallery.com/...",
     hostPatterns: ["passgallery.com", "pass.us"],
-    supportsPassword: true,
-    supportsDownloadPin: true,
     automationHint:
       "Paste your Pass Gallery share URL and optional download PIN.",
   },
@@ -105,8 +91,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "Google Drive",
     urlPlaceholder: "https://drive.google.com/drive/folders/...",
     hostPatterns: ["drive.google.com"],
-    supportsPassword: false,
-    supportsDownloadPin: false,
     automationHint:
       "Make sure link sharing is set to 'Anyone with the link can view'.",
   },
@@ -115,8 +99,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "Dropbox",
     urlPlaceholder: "https://www.dropbox.com/scl/fo/...",
     hostPatterns: ["dropbox.com"],
-    supportsPassword: true,
-    supportsDownloadPin: false,
     automationHint:
       "Paste a shared Dropbox folder link and optional link password.",
   },
@@ -125,8 +107,6 @@ export const GALLERY_PROVIDERS: readonly GalleryProviderMeta[] = [
     name: "Other / Custom provider",
     urlPlaceholder: "https://gallery.yourstudio.com/client-name",
     hostPatterns: [],
-    supportsPassword: true,
-    supportsDownloadPin: true,
     automationHint:
       "Works with any HTTPS gallery URL or custom studio domain.",
   },
@@ -287,20 +267,16 @@ export async function fetchGalleryCoverImage(
   const timeout = setTimeout(() => controller.abort(), 4_000);
 
   try {
-    const res = await fetch(safeUrl, {
+    const fetched = await fetchPublicHttps(safeUrl, {
       method: "GET",
-      redirect: "follow",
       signal: controller.signal,
       headers: {
         Accept: "text/html,application/xhtml+xml",
         "User-Agent": "SimpleCRM-GalleryPreview/1.0",
       },
     });
-    if (!res.ok) return null;
-
-    // Ensure final redirected destination is also a safe public HTTPS URL.
-    const finalUrl = sanitizePublicHttpsUrl(res.url || safeUrl);
-    if (!finalUrl) return null;
+    if (!fetched || !fetched.response.ok) return null;
+    const { response: res, finalUrl } = fetched;
 
     const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
     if (!contentType.includes("text/html") && !contentType.includes("application/xhtml")) {

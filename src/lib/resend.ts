@@ -2,15 +2,6 @@ import { timingSafeEqual } from "./security";
 
 const WEBHOOK_MAX_AGE_SECONDS = 300;
 
-export type ResendWebhookEventType =
-  | "email.sent"
-  | "email.delivered"
-  | "email.delivery_delayed"
-  | "email.complained"
-  | "email.bounced"
-  | "email.opened"
-  | "email.clicked";
-
 export type ResendWebhookPayload = {
   type?: string;
   created_at?: string;

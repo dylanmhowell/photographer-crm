@@ -1,5 +1,11 @@
 import { isValidTimeZone } from "./security";
-import { zonedWallTimeToUtc } from "./solar";
+import {
+  addDaysToDateKey,
+  formatDateKey,
+  parseDateKey,
+  utcToZonedParts,
+  zonedWallTimeToUtc,
+} from "./solar";
 
 export type BusyInterval = {
   start: Date;
@@ -32,6 +38,18 @@ function escapeIcsText(value: string): string {
     .replace(/\r?\n/g, "\\n");
 }
 
+function stripControlAndNewlines(value: string): string {
+  return value.replace(/[\r\n\0]+/g, "").trim();
+}
+
+function formatIcsParamValue(value: string): string {
+  const cleaned = stripControlAndNewlines(value).replaceAll('"', "'");
+  if (/[;:,]/.test(cleaned)) {
+    return `"${cleaned}"`;
+  }
+  return cleaned;
+}
+
 function foldIcsLine(line: string): string {
   if (line.length <= 75) return line;
   const out: string[] = [];
@@ -57,6 +75,7 @@ export function buildIcsInvite(opts: {
   attendeeName?: string | null;
   attendeeEmail?: string | null;
 }): string {
+  const safeUid = stripControlAndNewlines(opts.uid);
   const lines: string[] = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -64,7 +83,7 @@ export function buildIcsInvite(opts: {
     "CALSCALE:GREGORIAN",
     "METHOD:REQUEST",
     "BEGIN:VEVENT",
-    `UID:${opts.uid}@simple-crm`,
+    `UID:${safeUid}@simple-crm`,
     `DTSTAMP:${formatIcsUtc(new Date())}`,
     `DTSTART:${formatIcsUtc(opts.startsAt)}`,
     `DTEND:${formatIcsUtc(opts.endsAt)}`,
@@ -78,17 +97,19 @@ export function buildIcsInvite(opts: {
     lines.push(`LOCATION:${escapeIcsText(opts.location)}`);
   }
   if (opts.organizerEmail) {
+    const safeEmail = stripControlAndNewlines(opts.organizerEmail);
     const cn = opts.organizerName
-      ? `;CN=${escapeIcsText(opts.organizerName)}`
+      ? `;CN=${formatIcsParamValue(opts.organizerName)}`
       : "";
-    lines.push(`ORGANIZER${cn}:mailto:${opts.organizerEmail}`);
+    lines.push(`ORGANIZER${cn}:mailto:${safeEmail}`);
   }
   if (opts.attendeeEmail) {
+    const safeEmail = stripControlAndNewlines(opts.attendeeEmail);
     const cn = opts.attendeeName
-      ? `;CN=${escapeIcsText(opts.attendeeName)}`
+      ? `;CN=${formatIcsParamValue(opts.attendeeName)}`
       : "";
     lines.push(
-      `ATTENDEE${cn};ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED:mailto:${opts.attendeeEmail}`,
+      `ATTENDEE${cn};ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED:mailto:${safeEmail}`,
     );
   }
 
@@ -123,7 +144,7 @@ function parseIcsDateValue(
   rawValue: string,
   params: Record<string, string>,
   defaultTimeZone: string,
-): { date: Date; allDay: boolean } | null {
+): { date: Date; allDay: boolean; timeZone: string } | null {
   const value = rawValue.trim();
   const tz = resolveIcsTz(params.TZID, defaultTimeZone);
 
@@ -135,6 +156,7 @@ function parseIcsDateValue(
     return {
       date: zonedWallTimeToUtc(Number(y), Number(mo), Number(d), 0, 0, tz),
       allDay: true,
+      timeZone: tz,
     };
   }
 
@@ -148,6 +170,7 @@ function parseIcsDateValue(
         Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)),
       ),
       allDay: false,
+      timeZone: "UTC",
     };
   }
   return {
@@ -161,6 +184,7 @@ function parseIcsDateValue(
       Number(s),
     ),
     allDay: false,
+    timeZone: tz,
   };
 }
 
@@ -190,8 +214,71 @@ const RRULE_WEEKDAY: Record<string, number> = {
   SA: 6,
 };
 
+type ParsedByDay = {
+  ordinal: number | null;
+  weekday: number;
+};
+
+function parseByDayList(raw: string): ParsedByDay[] {
+  const out: ParsedByDay[] = [];
+  for (const token of raw.split(",")) {
+    const m = token.trim().toUpperCase().match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/);
+    if (!m) continue;
+    const wd = RRULE_WEEKDAY[m[2]!];
+    if (wd === undefined) continue;
+    out.push({
+      ordinal: m[1] ? Number(m[1]) : null,
+      weekday: wd,
+    });
+  }
+  return out;
+}
+
+function daysInCalendarMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function daysMatchingByDayInMonth(
+  year: number,
+  month: number,
+  byDays: ParsedByDay[],
+): number[] {
+  const totalDays = daysInCalendarMonth(year, month);
+  const matching = new Set<number>();
+
+  for (const spec of byDays) {
+    const allForWeekday: number[] = [];
+    for (let day = 1; day <= totalDays; day++) {
+      if (new Date(Date.UTC(year, month - 1, day)).getUTCDay() === spec.weekday) {
+        allForWeekday.push(day);
+      }
+    }
+    if (spec.ordinal === null) {
+      for (const day of allForWeekday) matching.add(day);
+    } else if (spec.ordinal > 0) {
+      const target = allForWeekday[spec.ordinal - 1];
+      if (target !== undefined) matching.add(target);
+    } else if (spec.ordinal < 0) {
+      const target = allForWeekday[allForWeekday.length + spec.ordinal];
+      if (target !== undefined) matching.add(target);
+    }
+  }
+
+  return [...matching].sort((a, b) => a - b);
+}
+
+function daysBetweenDateKeys(fromKey: string, toKey: string): number {
+  const a = parseDateKey(fromKey);
+  const b = parseDateKey(toKey);
+  if (!a || !b) return 0;
+  const aMs = Date.UTC(a.year, a.month - 1, a.day);
+  const bMs = Date.UTC(b.year, b.month - 1, b.day);
+  return Math.floor((bMs - aMs) / 86_400_000);
+}
+
 function expandRruleOccurrences(opts: {
   start: Date;
+  eventTimeZone: string;
   durationMs: number;
   rruleRaw: string;
   exdateStarts: Set<number>;
@@ -199,8 +286,16 @@ function expandRruleOccurrences(opts: {
   rangeEnd: Date;
   defaultTimeZone: string;
 }): { start: Date; end: Date }[] {
-  const { start, durationMs, rruleRaw, exdateStarts, rangeStart, rangeEnd, defaultTimeZone } =
-    opts;
+  const {
+    start,
+    eventTimeZone,
+    durationMs,
+    rruleRaw,
+    exdateStarts,
+    rangeStart,
+    rangeEnd,
+    defaultTimeZone,
+  } = opts;
   const parts: Record<string, string> = {};
   for (const segment of rruleRaw.split(";")) {
     const eqIdx = segment.indexOf("=");
@@ -211,62 +306,105 @@ function expandRruleOccurrences(opts: {
   const freq = parts.FREQ;
   if (!freq) return [];
   const interval = Math.max(1, Number(parts.INTERVAL ?? 1) || 1);
-  const count = parts.COUNT ? Math.min(2000, Math.max(1, Number(parts.COUNT) || 1)) : 2000;
+  const hasCount = Boolean(parts.COUNT);
+  const countLimit = hasCount
+    ? Math.min(5000, Math.max(1, Number(parts.COUNT) || 1))
+    : Number.POSITIVE_INFINITY;
+
   let untilMs = rangeEnd.getTime();
   if (parts.UNTIL) {
     const parsedUntil = parseIcsDateValue(parts.UNTIL, {}, defaultTimeZone);
     if (parsedUntil) {
-      untilMs = Math.min(untilMs, parsedUntil.date.getTime());
+      // RFC 5545: date-only UNTIL is inclusive of the entire day.
+      const untilInstant = parsedUntil.allDay
+        ? parsedUntil.date.getTime() + 86_400_000 - 1
+        : parsedUntil.date.getTime();
+      untilMs = Math.min(untilMs, untilInstant);
     }
   }
+  if (untilMs < start.getTime()) return [];
 
-  const byDays = parts.BYDAY
-    ? parts.BYDAY.split(",")
-        .map((d) => RRULE_WEEKDAY[d.slice(-2).toUpperCase()])
-        .filter((n): n is number => n !== undefined)
-    : null;
-
-  const results: { start: Date; end: Date }[] = [];
+  const byDaySpecs = parts.BYDAY ? parseByDayList(parts.BYDAY) : null;
+  const startLocal = utcToZonedParts(start, eventTimeZone);
+  const startMs = start.getTime();
   const rangeStartMs = rangeStart.getTime();
   const rangeEndMs = rangeEnd.getTime();
+  const rangeStartKey = utcToZonedParts(
+    new Date(rangeStartMs - durationMs - 86_400_000),
+    eventTimeZone,
+  ).dateKey;
+
+  const toUtcOccurrence = (dateKey: string): number => {
+    const p = parseDateKey(dateKey)!;
+    return zonedWallTimeToUtc(
+      p.year,
+      p.month,
+      p.day,
+      startLocal.hour,
+      startLocal.minute,
+      eventTimeZone,
+      startLocal.second,
+    ).getTime();
+  };
+
+  const results: { start: Date; end: Date }[] = [];
   let produced = 0;
 
-  const pushIfInRange = (occStartMs: number) => {
-    produced += 1;
+  const pushIfInRange = (occStartMs: number): boolean => {
     if (occStartMs > untilMs) return false;
-    if (exdateStarts.has(occStartMs)) return true;
-    const occEndMs = occStartMs + durationMs;
-    if (occEndMs > rangeStartMs && occStartMs < rangeEndMs) {
-      results.push({ start: new Date(occStartMs), end: new Date(occEndMs) });
+    produced += 1;
+    if (!exdateStarts.has(occStartMs)) {
+      const occEndMs = occStartMs + durationMs;
+      if (occEndMs > rangeStartMs && occStartMs < rangeEndMs) {
+        results.push({ start: new Date(occStartMs), end: new Date(occEndMs) });
+      }
     }
-    return produced < count;
+    return produced < countLimit;
   };
 
   if (freq === "DAILY") {
-    const stepMs = interval * 86_400_000;
-    let cur = start.getTime();
+    let stepIdx = 0;
+    // Without COUNT, fast-forward directly near rangeStart so multi-year daily rules never truncate.
+    if (!hasCount && rangeStartKey > startLocal.dateKey) {
+      const diffDays = daysBetweenDateKeys(startLocal.dateKey, rangeStartKey);
+      if (diffDays > 0) {
+        stepIdx = Math.floor(diffDays / interval);
+      }
+    }
     let safety = 0;
-    while (cur <= untilMs && safety++ < 4000) {
-      if (!pushIfInRange(cur)) break;
-      cur += stepMs;
+    while (safety++ < 5000) {
+      const dateKey = addDaysToDateKey(startLocal.dateKey, stepIdx * interval);
+      const occ = toUtcOccurrence(dateKey);
+      if (occ > untilMs) break;
+      if (!pushIfInRange(occ)) break;
+      stepIdx += 1;
     }
     return results;
   }
 
   if (freq === "WEEKLY") {
     const targetWeekdays =
-      byDays && byDays.length ? [...new Set(byDays)].sort((a, b) => a - b) : [start.getUTCDay()];
-    // Align to Sunday of the starting week
-    const startWeekday = start.getUTCDay();
-    const week0SundayMs = start.getTime() - startWeekday * 86_400_000;
+      byDaySpecs && byDaySpecs.length
+        ? [...new Set(byDaySpecs.map((b) => b.weekday))].sort((a, b) => a - b)
+        : [startLocal.weekday];
+    // Align to Sunday of the starting local calendar week.
+    const week0SundayKey = addDaysToDateKey(startLocal.dateKey, -startLocal.weekday);
     let weekOffset = 0;
+    if (!hasCount && rangeStartKey > week0SundayKey) {
+      const diffDays = daysBetweenDateKeys(week0SundayKey, rangeStartKey);
+      if (diffDays > 0) {
+        weekOffset = Math.max(0, Math.floor(diffDays / (interval * 7)) - 1);
+      }
+    }
     let safety = 0;
-    while (safety++ < 600) {
-      const weekBase = week0SundayMs + weekOffset * interval * 7 * 86_400_000;
-      if (weekBase > untilMs + 7 * 86_400_000) break;
+    while (safety++ < 1500) {
+      const weekSundayKey = addDaysToDateKey(week0SundayKey, weekOffset * interval * 7);
+      const weekSundayMs = toUtcOccurrence(weekSundayKey);
+      if (weekSundayMs > untilMs + 8 * 86_400_000) break;
       for (const wd of targetWeekdays) {
-        const occ = weekBase + wd * 86_400_000;
-        if (occ < start.getTime()) continue;
+        const occDateKey = addDaysToDateKey(weekSundayKey, wd);
+        const occ = toUtcOccurrence(occDateKey);
+        if (occ < startMs) continue;
         if (occ > untilMs) return results;
         if (!pushIfInRange(occ)) return results;
       }
@@ -277,19 +415,84 @@ function expandRruleOccurrences(opts: {
 
   if (freq === "MONTHLY" || freq === "YEARLY") {
     const stepMonths = freq === "MONTHLY" ? interval : interval * 12;
+    const baseMonthIndex = startLocal.year * 12 + (startLocal.month - 1);
     let idx = 0;
-    while (idx < 600) {
-      const d = new Date(start.getTime());
-      d.setUTCMonth(d.getUTCMonth() + idx * stepMonths);
-      const occ = d.getTime();
-      if (occ > untilMs) break;
-      if (!pushIfInRange(occ)) break;
+    if (!hasCount) {
+      const rsParts = parseDateKey(rangeStartKey);
+      if (rsParts) {
+        const targetMonthIndex = rsParts.year * 12 + (rsParts.month - 1);
+        if (targetMonthIndex > baseMonthIndex) {
+          idx = Math.max(0, Math.floor((targetMonthIndex - baseMonthIndex) / stepMonths) - 1);
+        }
+      }
+    }
+    let safety = 0;
+    while (safety++ < 1200) {
+      const totalMonths = baseMonthIndex + idx * stepMonths;
+      const year = Math.floor(totalMonths / 12);
+      const month = (totalMonths % 12) + 1;
+      const daysInMonth = daysInCalendarMonth(year, month);
+
+      let candidateDays: number[];
+      if (freq === "MONTHLY" && byDaySpecs && byDaySpecs.length) {
+        candidateDays = daysMatchingByDayInMonth(year, month, byDaySpecs);
+      } else {
+        // RFC 5545: skip months that don't have the starting day (e.g. Feb 31) instead of rolling over.
+        candidateDays = startLocal.day <= daysInMonth ? [startLocal.day] : [];
+      }
+
+      for (const day of candidateDays) {
+        const occ = toUtcOccurrence(formatDateKey(year, month, day));
+        if (occ < startMs) continue;
+        if (occ > untilMs) return results;
+        if (!pushIfInRange(occ)) return results;
+      }
+
+      // Guard exit if a skipped month (like Feb 29/31) already passed untilMs.
+      const monthStartMs = zonedWallTimeToUtc(year, month, 1, 0, 0, eventTimeZone).getTime();
+      if (monthStartMs > untilMs) break;
       idx += 1;
     }
     return results;
   }
 
   return results;
+}
+
+/** Split an ICS content line into property/params and value, ignoring `:` inside double quotes. */
+function splitIcsContentLine(line: string): { left: string; value: string } | null {
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ":" && !inQuotes) {
+      if (i === 0) return null;
+      return { left: line.slice(0, i), value: line.slice(i + 1) };
+    }
+  }
+  return null;
+}
+
+/** Split property parameters on `;` while respecting double-quoted parameter values. */
+function splitIcsParams(left: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < left.length; i++) {
+    const ch = left[i]!;
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if (ch === ";" && !inQuotes) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  return parts;
 }
 
 /**
@@ -309,8 +512,8 @@ export function parseIcsBusyIntervals(
 
   const intervals: BusyInterval[] = [];
   let inEvent = false;
-  let dtStart: { date: Date; allDay: boolean } | null = null;
-  let dtEnd: { date: Date; allDay: boolean } | null = null;
+  let dtStart: { date: Date; allDay: boolean; timeZone: string } | null = null;
+  let dtEnd: { date: Date; allDay: boolean; timeZone: string } | null = null;
   let durationMs: number | null = null;
   let summary: string | undefined;
   let status: string | undefined;
@@ -331,6 +534,7 @@ export function parseIcsBusyIntervals(
     if (rrule) {
       const occs = expandRruleOccurrences({
         start: dtStart.date,
+        eventTimeZone: dtStart.timeZone,
         durationMs: computedDurationMs,
         rruleRaw: rrule,
         exdateStarts: exdates,
@@ -385,11 +589,10 @@ export function parseIcsBusyIntervals(
     }
     if (!inEvent) continue;
 
-    const colonIdx = line.indexOf(":");
-    if (colonIdx <= 0) continue;
-    const left = line.slice(0, colonIdx);
-    const value = line.slice(colonIdx + 1);
-    const [rawProp, ...paramParts] = left.split(";");
+    const split = splitIcsContentLine(line);
+    if (!split) continue;
+    const { left, value } = split;
+    const [rawProp, ...paramParts] = splitIcsParams(left);
     const prop = (rawProp ?? "").toUpperCase();
     const params: Record<string, string> = {};
     for (const p of paramParts) {

@@ -282,7 +282,6 @@ export type TriggerMeta = {
   value: MessageTrigger;
   label: string;
   description: string;
-  needsOffsetDays: boolean;
 };
 
 export const TRIGGER_OPTIONS: readonly TriggerMeta[] = [
@@ -290,44 +289,37 @@ export const TRIGGER_OPTIONS: readonly TriggerMeta[] = [
     value: "questionnaire",
     label: "Questionnaire reminder",
     description: "Uses each package's questionnaire timing before the event (booked jobs).",
-    needsOffsetDays: false,
   },
   {
     value: "final_payment_reminder",
     label: "Final payment reminder",
     description: "Uses each package's reminder timing before the final balance due date.",
-    needsOffsetDays: false,
   },
   {
     value: "gallery_ready",
     label: "Gallery delivery",
     description: "Sends when you share a job's final image gallery with the client.",
-    needsOffsetDays: false,
   },
   {
     value: "before_event",
     label: "Days before event",
     description: "Sends automatically a set number of days before the event date (booked jobs).",
-    needsOffsetDays: true,
   },
   {
     value: "after_event",
     label: "Days after event",
     description: "Sends automatically a set number of days after the event date (booked or completed jobs).",
-    needsOffsetDays: true,
   },
   {
     value: "manual",
     label: "Draft / manual only",
     description: "Saved in your template library without an automatic cron schedule.",
-    needsOffsetDays: false,
   },
   {
     value: "inquiry_reply",
     label: "New inquiry reply",
     description:
       "Starting draft for replying to a new inquiry. Never sends on its own — you review and send each reply.",
-    needsOffsetDays: false,
   },
 ] as const;
 
@@ -467,6 +459,23 @@ export async function listWorkspaceTemplates(
   db: Db,
   workspaceId: string,
 ): Promise<MessageTemplate[]> {
+  const existing = await db.query.messageTemplates.findMany({
+    where: eq(messageTemplates.workspaceId, workspaceId),
+    orderBy: [
+      asc(messageTemplates.trigger),
+      asc(messageTemplates.channel),
+      asc(messageTemplates.createdAt),
+    ],
+  });
+  const presentKeys = new Set(
+    existing.map((t) => t.systemKey).filter((k): k is string => Boolean(k)),
+  );
+  const missingDefaults = SYSTEM_TEMPLATE_DEFAULTS.some(
+    (d) => !presentKeys.has(d.systemKey),
+  );
+  if (!missingDefaults) {
+    return existing;
+  }
   await ensureDefaultMessageTemplates(db, workspaceId);
   return db.query.messageTemplates.findMany({
     where: eq(messageTemplates.workspaceId, workspaceId),

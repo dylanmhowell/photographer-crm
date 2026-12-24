@@ -11,10 +11,7 @@
   --color-line: #e7e0d5;
   --color-accent: #0f766e;
   --color-accent-hover: #0d9488;
-  --color-warn: #b45309;
   --color-danger: #b91c1c;
-  --color-booked: #0f766e;
-  --color-proposal: #a16207;
 }
 
 @layer base {

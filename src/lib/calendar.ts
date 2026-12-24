@@ -1,3 +1,5 @@
+import { utcToZonedParts } from "./solar";
+
 export type CalendarJob = {
   id: string;
   title: string;
@@ -25,15 +27,20 @@ export function monthKey(d: Date): string {
 }
 
 export function parseMonthParam(raw: string | null): Date {
-  if (raw && /^\d{4}-\d{2}$/.test(raw)) {
-    return new Date(`${raw}-01T12:00:00Z`);
+  const m = raw?.trim().match(/^(\d{4})-(\d{2})$/);
+  if (m) {
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    if (year >= 1970 && year <= 2100 && month >= 1 && month <= 12) {
+      return new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
+    }
   }
   const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 12));
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0));
 }
 
 export function addMonths(d: Date, count: number): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + count, 1, 12));
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + count, 1, 0, 0, 0));
 }
 
 export function buildMonthGrid(cursor: Date): MonthGrid {
@@ -75,12 +82,17 @@ export function rangeEndExclusive(start: Date, monthCount: number): Date {
   return addMonths(start, monthCount);
 }
 
-/** Index jobs by UTC YYYY-MM-DD of the event date. */
-export function indexJobsByDateKey(jobList: CalendarJob[]): Map<string, CalendarJob[]> {
+/** Index jobs by YYYY-MM-DD in the studio's timezone (or UTC when omitted). */
+export function indexJobsByDateKey(
+  jobList: CalendarJob[],
+  timeZone?: string,
+): Map<string, CalendarJob[]> {
   const map = new Map<string, CalendarJob[]>();
   for (const job of jobList) {
     const d = job.eventDate;
-    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+    const key = timeZone
+      ? utcToZonedParts(d, timeZone).dateKey
+      : `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
     const list = map.get(key) ?? [];
     list.push(job);
     map.set(key, list);
