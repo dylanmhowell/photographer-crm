@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
 		? process.env.CF_DEMO_DOMAIN || ""
 		: process.env.CF_DOMAIN || "";
 	const sessionKvId = isDemo
-		? process.env.CF_DEMO_SESSION_KV_ID || process.env.CF_SESSION_KV_ID
+		? process.env.CF_DEMO_SESSION_KV_ID
 		: process.env.CF_SESSION_KV_ID;
 
 	return {

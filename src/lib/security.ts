@@ -97,11 +97,16 @@ function isPrivateOrLocalHost(hostname: string): boolean {
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
+    host === "::" ||
     host === "::1" ||
+    host === "0:0:0:0:0:0:0:0" ||
     host === "0:0:0:0:0:0:0:1" ||
-    host.startsWith("fe80:") ||
+    /^fe[89ab][0-9a-f]:/.test(host) ||
     host.startsWith("fc") ||
-    host.startsWith("fd")
+    host.startsWith("fd") ||
+    // Block IPv4-mapped / IPv4-compatible IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+    host.startsWith("::ffff:") ||
+    host.startsWith("0:0:0:0:0:ffff:")
   ) {
     return true;
   }
@@ -160,14 +165,61 @@ export function isAllowedRedirectUrl(
   }
 }
 
+/**
+ * Fetch a validated public HTTPS URL while verifying every redirect hop BEFORE following it,
+ * preventing SSRF / HTTP-downgrade bypasses via 3xx redirects.
+ */
+export async function fetchPublicHttps(
+  rawUrl: string,
+  init: Omit<RequestInit, "redirect"> = {},
+  maxRedirects = 4,
+): Promise<{ response: Response; finalUrl: string } | null> {
+  let currentUrl = sanitizePublicHttpsUrl(rawUrl);
+  if (!currentUrl) return null;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Ignore body cancel errors on redirect responses.
+      }
+      if (!location || hop === maxRedirects) return null;
+      let resolved: string;
+      try {
+        resolved = new URL(location, currentUrl).toString();
+      } catch {
+        return null;
+      }
+      const nextSafe = sanitizePublicHttpsUrl(resolved);
+      if (!nextSafe) return null;
+      currentUrl = nextSafe;
+      continue;
+    }
+    return { response: res, finalUrl: currentUrl };
+  }
+
+  return null;
+}
+
+const validTimeZoneCache = new Map<string, boolean>();
+
 /** Validate an IANA timezone identifier (prevents RangeError DoS in Intl formatting). */
 export function isValidTimeZone(tz: string): boolean {
   const trimmed = tz.trim();
   if (!trimmed || trimmed.length > 100) return false;
+  const cached = validTimeZoneCache.get(trimmed);
+  if (cached !== undefined) return cached;
+  let valid = false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
-    return true;
+    valid = true;
   } catch {
-    return false;
+    valid = false;
   }
+  if (validTimeZoneCache.size >= 256) validTimeZoneCache.clear();
+  validTimeZoneCache.set(trimmed, valid);
+  return valid;
 }

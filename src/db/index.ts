@@ -2,12 +2,26 @@ import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import * as schema from "./schema";
 
-export function createDb(databaseUrl: string) {
+type DrizzleDb = ReturnType<typeof buildDb>;
+
+function buildDb(databaseUrl: string) {
   const sql = neon(databaseUrl);
   return drizzle(sql, { schema });
 }
 
-export type Db = ReturnType<typeof createDb>;
+const dbCache = new Map<string, DrizzleDb>();
+
+export function createDb(databaseUrl: string): DrizzleDb {
+  let cached = dbCache.get(databaseUrl);
+  if (!cached) {
+    if (dbCache.size >= 8) dbCache.clear();
+    cached = buildDb(databaseUrl);
+    dbCache.set(databaseUrl, cached);
+  }
+  return cached;
+}
+
+export type Db = DrizzleDb;
 
 export function getDatabaseUrl(env: { DATABASE_URL?: string } = process.env): string {
   const url = env.DATABASE_URL;

@@ -99,7 +99,6 @@ export const NOTICE_MESSAGES = {
   booking_not_found: "Booking not found.",
   booking_slot_unavailable: "That time slot is no longer available. Please choose another time.",
   booking_invalid: "Please enter your name, a valid email address, and choose an available time.",
-  booking_requested: "Your request was sent — we'll follow up shortly to confirm a time.",
   call_invite_sent: "Proposed call times emailed to the client.",
   call_invite_logged: "Proposed call times saved (RESEND_API_KEY is not set, so no real email was sent).",
   call_invite_invalid: "Please choose 1 to 3 open time slots to propose.",

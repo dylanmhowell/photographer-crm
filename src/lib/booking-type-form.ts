@@ -64,7 +64,7 @@ export function parseBookingTypeFormData(
     sunsetRoundMinutes: form.get("sunsetRoundMinutes") ?? "15",
     packageId: String(form.get("packageId") ?? ""),
     locationText: String(form.get("locationText") ?? ""),
-    active: form.get("active") !== "off" && form.get("active") !== "false",
+    active: form.get("active") === "on" || form.get("active") === "true",
   });
 
   if (!parsed.success) return { ok: false };

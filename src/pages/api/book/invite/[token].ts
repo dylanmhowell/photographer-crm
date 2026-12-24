@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { callSlotInvites } from "../../../../db/schema";
 import { markInquiryCallBooked } from "../../../../lib/inquiries";
 import { getAppContext } from "../../../../lib/request";
@@ -27,13 +27,27 @@ export const POST: APIRoute = async (context) => {
     },
   });
 
-  const client = invite?.job?.client ?? invite?.inquiry?.client ?? null;
+  const client =
+    invite?.job?.client ??
+    invite?.inquiry?.client ??
+    (invite?.inquiry
+      ? {
+          id: null as string | null,
+          name: invite.inquiry.name,
+          email: invite.inquiry.email,
+          phone: invite.inquiry.phone,
+        }
+      : null);
   if (!invite || !invite.workspace || !client) {
     return new Response("Invitation not found", { status: 404 });
   }
 
   if (invite.bookingId) {
     return context.redirect(basePath);
+  }
+
+  if (invite.expiresAt && invite.expiresAt.getTime() < Date.now()) {
+    return context.redirect(`${basePath}?notice=booking_slot_unavailable`);
   }
 
   const form = await context.request.formData();
@@ -62,6 +76,7 @@ export const POST: APIRoute = async (context) => {
     workspace: invite.workspace,
     startsAt,
     endsAt,
+    bookingKind: invite.bookingType?.kind ?? "call",
     bufferBeforeMinutes: invite.bookingType?.bufferBeforeMinutes ?? 0,
     bufferAfterMinutes: invite.bookingType?.bufferAfterMinutes ?? 15,
   });
@@ -69,22 +84,48 @@ export const POST: APIRoute = async (context) => {
     return context.redirect(`${basePath}?notice=booking_slot_unavailable`);
   }
 
-  const created = await createBookingRecord({
-    db,
-    env,
-    workspace: invite.workspace,
-    bookingType: invite.bookingType,
-    status: "confirmed",
-    startsAt,
-    endsAt,
-    clientName: client.name,
-    clientEmail: client.email,
-    clientPhone: clientPhone || client.phone || null,
-    notes: notes || null,
-    jobId: invite.job?.id ?? null,
-    clientId: client.id,
-    titleOverride: invite.title,
-  });
+  // Atomically claim the invite so concurrent double-submits cannot double-book.
+  const [claimed] = await db
+    .update(callSlotInvites)
+    .set({ selectedSlotId: chosen.id })
+    .where(
+      and(
+        eq(callSlotInvites.id, invite.id),
+        isNull(callSlotInvites.bookingId),
+        isNull(callSlotInvites.selectedSlotId),
+      ),
+    )
+    .returning({ id: callSlotInvites.id });
+
+  if (!claimed) {
+    return context.redirect(basePath);
+  }
+
+  let created;
+  try {
+    created = await createBookingRecord({
+      db,
+      env,
+      workspace: invite.workspace,
+      bookingType: invite.bookingType,
+      status: "confirmed",
+      startsAt,
+      endsAt,
+      clientName: client.name,
+      clientEmail: client.email,
+      clientPhone: clientPhone || client.phone || null,
+      notes: notes || null,
+      jobId: invite.job?.id ?? null,
+      clientId: client.id,
+      titleOverride: invite.title,
+    });
+  } catch (err) {
+    await db
+      .update(callSlotInvites)
+      .set({ selectedSlotId: null })
+      .where(and(eq(callSlotInvites.id, invite.id), isNull(callSlotInvites.bookingId)));
+    throw err;
+  }
 
   await db
     .update(callSlotInvites)

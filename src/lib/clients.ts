@@ -55,9 +55,20 @@ export async function listClientsForWorkspace(db: Db, workspaceId: string) {
     where: eq(clients.workspaceId, workspaceId),
     with: {
       jobs: {
+        columns: {
+          id: true,
+          title: true,
+          status: true,
+          eventDate: true,
+          packageTotalCents: true,
+        },
         with: {
-          package: true,
-          payments: true,
+          payments: {
+            columns: {
+              status: true,
+              amountCents: true,
+            },
+          },
         },
         orderBy: [desc(jobs.eventDate)],
       },

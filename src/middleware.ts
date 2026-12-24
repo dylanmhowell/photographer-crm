@@ -9,7 +9,7 @@ const CSP_HEADER = [
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data: https:",
   "connect-src 'self'",
-  "form-action 'self' https://www.paypal.com https://www.sandbox.paypal.com https://www.signwell.com",
+  "form-action 'self' https://www.paypal.com https://www.sandbox.paypal.com https://www.signwell.com https://app.signwell.com https://signwell.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "object-src 'none'",

@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { clients, jobs, workspaces } from "../../../db/schema";
 import {
@@ -101,8 +101,6 @@ export const POST: APIRoute = async (context) => {
         { status: 400 },
       );
     }
-  } else {
-    cleanCoverUrl = await fetchGalleryCoverImage(cleanUrl);
   }
 
   let parsedExpiry: Date | null = null;
@@ -125,6 +123,7 @@ export const POST: APIRoute = async (context) => {
   if (data.workspaceSlug) {
     const ws = await db.query.workspaces.findFirst({
       where: eq(workspaces.slug, data.workspaceSlug),
+      columns: { id: true },
     });
     if (!ws) {
       return Response.json(
@@ -157,16 +156,14 @@ export const POST: APIRoute = async (context) => {
           : sql`(lower(${clients.email}) = ${normalizedEmail} OR lower(${clients.secondaryEmail}) = ${normalizedEmail})`,
       );
 
-    for (const c of matchedClients) {
-      const candidate = await db.query.jobs.findFirst({
-        where: and(eq(jobs.clientId, c.id), ne(jobs.status, "cancelled")),
-        orderBy: [desc(jobs.eventDate)],
-        with: { client: true, package: true, payments: true, workspace: true },
-      });
-      if (candidate) {
-        job = candidate;
-        break;
-      }
+    const matchedIds = matchedClients.map((c) => c.id);
+    if (matchedIds.length > 0) {
+      job =
+        (await db.query.jobs.findFirst({
+          where: and(inArray(jobs.clientId, matchedIds), ne(jobs.status, "cancelled")),
+          orderBy: [desc(jobs.eventDate)],
+          with: { client: true, package: true, payments: true, workspace: true },
+        })) ?? null;
     }
   }
 
@@ -181,6 +178,11 @@ export const POST: APIRoute = async (context) => {
       { ok: false, error: "Job is cancelled" },
       { status: 409 },
     );
+  }
+
+  // Only fetch Open Graph cover image after confirming the job exists and is active.
+  if (!cleanCoverUrl) {
+    cleanCoverUrl = await fetchGalleryCoverImage(cleanUrl);
   }
 
   const provider = resolveGalleryProvider({

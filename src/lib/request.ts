@@ -9,22 +9,24 @@ import { ensureWorkspaceForUser } from "./workspace";
 
 type Ctx = APIContext | AstroGlobal;
 
-async function runtimeEnv(): Promise<Partial<AppEnv>> {
+let cfEnvPromise: Promise<Partial<AppEnv>> | null = null;
+const verifiedDemoWorkspaces = new Set<string>();
+
+function runtimeEnv(): Promise<Partial<AppEnv>> {
   // Astro 6 + Cloudflare: use cloudflare:workers env when available.
   // Local `astro dev` falls back to import.meta.env / process.env via readEnv().
-  try {
-    const mod = await import(/* @vite-ignore */ "cloudflare:workers");
-    const env = (mod as unknown as { env?: Record<string, string | undefined> }).env;
-    if (env && typeof env === "object") {
-      return env as Partial<AppEnv>;
-    }
-  } catch {
-    // Not running inside a Workers runtime.
+  if (!cfEnvPromise) {
+    cfEnvPromise = import(/* @vite-ignore */ "cloudflare:workers")
+      .then((mod) => {
+        const env = (mod as unknown as { env?: Record<string, string | undefined> }).env;
+        return env && typeof env === "object" ? (env as Partial<AppEnv>) : {};
+      })
+      .catch(() => ({}));
   }
-  return {};
+  return cfEnvPromise;
 }
 
-export async function getAppContext(ctx: Ctx) {
+export async function getAppContext(_ctx: Ctx) {
   const env = readEnv(await runtimeEnv());
   const db = createDb(getDatabaseUrl(env));
   return { env, db };
@@ -35,16 +37,16 @@ export async function requirePhotographer(ctx: Ctx) {
   const user = await getNeonSessionUser(ctx, app.env);
 
   if (!user) {
-    return { ...app, user: null, workspace: null, session: null } as const;
+    return { ...app, user: null, workspace: null } as const;
   }
 
   let workspace = await ensureWorkspaceForUser(app.db, user, app.env);
   if (!workspace) {
-    return { ...app, user, workspace: null, session: { user } } as const;
+    return { ...app, user, workspace: null } as const;
   }
 
   const isDemo = isDemoUserEmail(user.email, app.env);
-  if (isDemo) {
+  if (isDemo && !verifiedDemoWorkspaces.has(workspace.id)) {
     const updated = await seedDemoWorkspaceData(
       app.db,
       workspace.id,
@@ -56,6 +58,7 @@ export async function requirePhotographer(ctx: Ctx) {
           where: eq(workspaces.id, workspace.id),
         })) ?? workspace;
     }
+    verifiedDemoWorkspaces.add(workspace.id);
   }
 
   if ("locals" in ctx && ctx.locals && typeof ctx.locals === "object") {
@@ -66,7 +69,6 @@ export async function requirePhotographer(ctx: Ctx) {
     ...app,
     user,
     workspace,
-    session: { user },
   } as const;
 }
 

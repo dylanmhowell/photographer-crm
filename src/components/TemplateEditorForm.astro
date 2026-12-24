@@ -92,7 +92,6 @@ const triggerMetaMap = Object.fromEntries(
   class="grid gap-6 lg:grid-cols-[1.25fr_1fr] lg:items-start"
   data-sample-vars={JSON.stringify(sampleVars)}
   data-trigger-descriptions={JSON.stringify(triggerMetaMap)}
-  data-channel-locked={isSystem ? "true" : "false"}
 >
   <form class="panel grid gap-5" method="POST">
     <input type="hidden" name="action" value={mode === "create" ? "create" : "save"} />

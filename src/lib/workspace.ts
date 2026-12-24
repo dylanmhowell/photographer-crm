@@ -113,10 +113,12 @@ export async function ensureWorkspaceForUser(
     })
     .returning();
 
-  await seedDefaultPackages(db, workspaceId);
-  await ensureDefaultMessageTemplates(db, workspaceId);
-  await seedDefaultProposalTemplates(db, workspaceId);
-  await ensureDefaultBookingTypes(db, workspaceId);
+  await Promise.all([
+    seedDefaultPackages(db, workspaceId),
+    ensureDefaultMessageTemplates(db, workspaceId),
+    seedDefaultProposalTemplates(db, workspaceId),
+    ensureDefaultBookingTypes(db, workspaceId),
+  ]);
   return workspace!;
 }
 

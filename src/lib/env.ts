@@ -1,9 +1,7 @@
 export type AppEnv = {
   DATABASE_URL: string;
-  DATABASE_URL_UNPOOLED?: string;
   NEON_AUTH_BASE_URL: string;
   NEON_AUTH_COOKIE_SECRET: string;
-  NEON_AUTH_JWKS_URL?: string;
   APP_URL: string;
   RESEND_API_KEY?: string;
   /** Signing secret from Resend Webhooks (whsec_...) for /api/webhooks/resend */
@@ -91,8 +89,7 @@ export function readEnv(
   const databaseUrl = merged.DATABASE_URL;
   const authBaseUrl = merged.NEON_AUTH_BASE_URL;
   const cookieSecret = merged.NEON_AUTH_COOKIE_SECRET;
-  const appUrl =
-    merged.APP_URL ?? merged.PUBLIC_APP_URL ?? merged.BETTER_AUTH_URL;
+  const appUrl = merged.APP_URL ?? merged.PUBLIC_APP_URL;
 
   if (!databaseUrl) throw new Error("DATABASE_URL is required");
   if (!authBaseUrl) throw new Error("NEON_AUTH_BASE_URL is required");
@@ -103,10 +100,8 @@ export function readEnv(
 
   return {
     DATABASE_URL: databaseUrl,
-    DATABASE_URL_UNPOOLED: merged.DATABASE_URL_UNPOOLED,
     NEON_AUTH_BASE_URL: authBaseUrl,
     NEON_AUTH_COOKIE_SECRET: cookieSecret,
-    NEON_AUTH_JWKS_URL: merged.NEON_AUTH_JWKS_URL,
     APP_URL: appUrl,
     RESEND_API_KEY: merged.RESEND_API_KEY,
     RESEND_WEBHOOK_SECRET: merged.RESEND_WEBHOOK_SECRET,

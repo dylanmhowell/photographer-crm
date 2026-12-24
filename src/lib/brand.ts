@@ -15,7 +15,6 @@ export type BrandFont = {
   family: string;
   /** Google Fonts family name for CSS2 API */
   googleFamily: string;
-  weights: string;
 };
 
 export const HEADING_FONTS: BrandFont[] = [
@@ -24,42 +23,36 @@ export const HEADING_FONTS: BrandFont[] = [
     label: "Fraunces",
     family: '"Fraunces", Georgia, serif',
     googleFamily: "Fraunces:opsz,wght@9..144,500;9..144,650",
-    weights: "500;650",
   },
   {
     id: "playfair",
     label: "Playfair Display",
     family: '"Playfair Display", Georgia, serif',
     googleFamily: "Playfair+Display:wght@500;700",
-    weights: "500;700",
   },
   {
     id: "cormorant",
     label: "Cormorant Garamond",
     family: '"Cormorant Garamond", Georgia, serif',
     googleFamily: "Cormorant+Garamond:wght@500;600;700",
-    weights: "500;600;700",
   },
   {
     id: "libre-baskerville",
     label: "Libre Baskerville",
     family: '"Libre Baskerville", Georgia, serif',
     googleFamily: "Libre+Baskerville:wght@400;700",
-    weights: "400;700",
   },
   {
     id: "lora",
     label: "Lora",
     family: '"Lora", Georgia, serif',
     googleFamily: "Lora:wght@500;600;700",
-    weights: "500;600;700",
   },
   {
     id: "dm-serif",
     label: "DM Serif Display",
     family: '"DM Serif Display", Georgia, serif',
     googleFamily: "DM+Serif+Display",
-    weights: "400",
   },
 ];
 
@@ -69,42 +62,36 @@ export const BODY_FONTS: BrandFont[] = [
     label: "Source Sans 3",
     family: '"Source Sans 3", "Segoe UI", sans-serif',
     googleFamily: "Source+Sans+3:wght@400;550;650;700",
-    weights: "400;550;650;700",
   },
   {
     id: "dm-sans",
     label: "DM Sans",
     family: '"DM Sans", "Segoe UI", sans-serif',
     googleFamily: "DM+Sans:wght@400;500;600;700",
-    weights: "400;500;600;700",
   },
   {
     id: "nunito-sans",
     label: "Nunito Sans",
     family: '"Nunito Sans", "Segoe UI", sans-serif',
     googleFamily: "Nunito+Sans:wght@400;600;700",
-    weights: "400;600;700",
   },
   {
     id: "lato",
     label: "Lato",
     family: '"Lato", "Segoe UI", sans-serif',
     googleFamily: "Lato:wght@400;700",
-    weights: "400;700",
   },
   {
     id: "karla",
     label: "Karla",
     family: '"Karla", "Segoe UI", sans-serif',
     googleFamily: "Karla:wght@400;500;600;700",
-    weights: "400;500;600;700",
   },
   {
     id: "work-sans",
     label: "Work Sans",
     family: '"Work Sans", "Segoe UI", sans-serif',
     googleFamily: "Work+Sans:wght@400;500;600;700",
-    weights: "400;500;600;700",
   },
 ];
 
@@ -130,10 +117,6 @@ export type ResolvedBrand = {
   headingFont: BrandFont;
   bodyFont: BrandFont;
 };
-
-export function isValidHexColor(value: string): boolean {
-  return HEX_RE.test(value.trim());
-}
 
 /** Normalize #abc → #aabbcc; returns null if invalid. */
 export function normalizeHexColor(value: string | null | undefined): string | null {
@@ -182,7 +165,6 @@ export function brandCssVariables(brand: ResolvedBrand): string {
     --color-accent-hover: color-mix(in oklab, ${brand.accentColor} 82%, white);
     --color-paper: ${brand.backgroundColor};
     --color-paper-elevated: color-mix(in oklab, ${brand.backgroundColor} 70%, white);
-    --color-booked: ${brand.accentColor};
   `.trim();
 }
 

@@ -39,13 +39,23 @@ export const GET: APIRoute = async (context) => {
 
   try {
     const tokens = await exchangeGoogleCodeForTokens(env, code);
+    const switchedAccount = Boolean(
+      tokens.email &&
+        workspace.googleCalendarAccountEmail &&
+        tokens.email.toLowerCase() !== workspace.googleCalendarAccountEmail.toLowerCase(),
+    );
     const updatePayload: Partial<typeof workspaces.$inferInsert> = {
       googleCalendarAccountEmail: tokens.email ?? workspace.googleCalendarAccountEmail,
       googleCalendarSelectedIds:
-        workspace.googleCalendarSelectedIds && workspace.googleCalendarSelectedIds.length
+        !switchedAccount &&
+        workspace.googleCalendarSelectedIds &&
+        workspace.googleCalendarSelectedIds.length
           ? workspace.googleCalendarSelectedIds
           : ["primary"],
-      googleCalendarWriteId: workspace.googleCalendarWriteId || "primary",
+      googleCalendarWriteId:
+        !switchedAccount && workspace.googleCalendarWriteId
+          ? workspace.googleCalendarWriteId
+          : "primary",
       updatedAt: new Date(),
     };
 

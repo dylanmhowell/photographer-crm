@@ -18,9 +18,17 @@ function paypalBase(mode: AppEnv["PAYPAL_MODE"]) {
     : "https://api-m.sandbox.paypal.com";
 }
 
+const paypalTokenCache = new Map<string, { token: string; expiresAt: number }>();
+
 export async function getPayPalAccessToken(env: AppEnv): Promise<string> {
   if (!env.PAYPAL_CLIENT_ID || !env.PAYPAL_CLIENT_SECRET) {
     throw new Error("PayPal is not configured");
+  }
+
+  const cacheKey = `${env.PAYPAL_MODE ?? "sandbox"}::${env.PAYPAL_CLIENT_ID}`;
+  const cached = paypalTokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.token;
   }
 
   const auth = btoa(`${env.PAYPAL_CLIENT_ID}:${env.PAYPAL_CLIENT_SECRET}`);
@@ -37,7 +45,16 @@ export async function getPayPalAccessToken(env: AppEnv): Promise<string> {
     throw new Error(`PayPal auth failed (${res.status})`);
   }
 
-  const data = (await res.json()) as { access_token: string };
+  const data = (await res.json()) as { access_token: string; expires_in?: number };
+  const ttlSec =
+    typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in > 60
+      ? data.expires_in - 300
+      : 3000;
+  if (paypalTokenCache.size >= 8) paypalTokenCache.clear();
+  paypalTokenCache.set(cacheKey, {
+    token: data.access_token,
+    expiresAt: Date.now() + Math.max(30_000, ttlSec * 1000),
+  });
   return data.access_token;
 }
 

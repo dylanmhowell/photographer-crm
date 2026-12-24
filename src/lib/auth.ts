@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createAuthServer,
-  handleAuthProxyRequest,
   type CookieOptions,
   type NeonAuthServer,
   type RequestContext,
@@ -68,19 +67,30 @@ function createAstroRequestContext(astro: AstroLike, appUrl: string): RequestCon
   };
 }
 
-export function createNeonAuth(env: AppEnv): NeonAuthServer {
-  return createAuthServer({
-    baseUrl: env.NEON_AUTH_BASE_URL,
-    cookieSecret: env.NEON_AUTH_COOKIE_SECRET,
-    sameSite: "lax",
-    context: () => {
-      const ctx = authContext.getStore();
-      if (!ctx) {
-        throw new Error("Neon Auth request context is missing");
-      }
-      return ctx;
-    },
-  });
+const authServerCache = new Map<string, NeonAuthServer>();
+
+function getOrCreateNeonAuth(env: AppEnv): NeonAuthServer {
+  const key = `${env.NEON_AUTH_BASE_URL}::${env.NEON_AUTH_COOKIE_SECRET}`;
+  let server = authServerCache.get(key);
+  if (!server) {
+    if (authServerCache.size >= 8) {
+      authServerCache.clear();
+    }
+    server = createAuthServer({
+      baseUrl: env.NEON_AUTH_BASE_URL,
+      cookieSecret: env.NEON_AUTH_COOKIE_SECRET,
+      sameSite: "lax",
+      context: () => {
+        const ctx = authContext.getStore();
+        if (!ctx) {
+          throw new Error("Neon Auth request context is missing");
+        }
+        return ctx;
+      },
+    });
+    authServerCache.set(key, server);
+  }
+  return server;
 }
 
 export async function withNeonAuthContext<T>(
@@ -88,25 +98,18 @@ export async function withNeonAuthContext<T>(
   env: AppEnv,
   fn: (auth: NeonAuthServer) => Promise<T>,
 ): Promise<T> {
-  const auth = createNeonAuth(env);
+  const auth = getOrCreateNeonAuth(env);
   return authContext.run(createAstroRequestContext(astro, env.APP_URL), () =>
     fn(auth),
   );
 }
 
-export function proxyNeonAuthRequest(
-  request: Request,
-  pathSegments: string[] | undefined,
-  env: AppEnv,
-): Promise<Response> {
-  const path = (pathSegments ?? []).join("/");
-  return handleAuthProxyRequest({
-    request,
-    path,
-    baseUrl: env.NEON_AUTH_BASE_URL,
-    cookieSecret: env.NEON_AUTH_COOKIE_SECRET,
-    sameSite: "lax",
-  });
+/** Fast local check to avoid a remote Neon Auth getSession() call on anonymous requests. */
+export function hasAuthSessionCookie(cookieHeader: string | null): boolean {
+  if (!cookieHeader) return false;
+  return /(?:^|;\s*)(?:__Secure-|__Host-)?(?:neon[-_]?auth|better-auth)[^=]*=/i.test(
+    cookieHeader,
+  );
 }
 
 export type AuthUser = {
@@ -120,6 +123,9 @@ export async function getNeonSessionUser(
   astro: AstroLike,
   env: AppEnv,
 ): Promise<AuthUser | null> {
+  if (!hasAuthSessionCookie(astro.request.headers.get("cookie"))) {
+    return null;
+  }
   return withNeonAuthContext(astro, env, async (auth) => {
     const result = await auth.getSession();
     const data = (result as { data?: { user?: AuthUser | null } | null })?.data;

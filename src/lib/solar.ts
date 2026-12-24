@@ -114,9 +114,27 @@ const WEEKDAY_MAP: Record<string, number> = {
   Sat: 6,
 };
 
+const zonedPartsFormatters = new Map<string, Intl.DateTimeFormat>();
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+const dateHeadingFormatters = new Map<string, Intl.DateTimeFormat>();
+const fullDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  timeZone: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  let fmt = cache.get(timeZone);
+  if (!fmt) {
+    if (cache.size >= 64) cache.clear();
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone, ...options });
+    cache.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
 export function utcToZonedParts(date: Date, timeZone: string): ZonedParts {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
+  const formatter = getCachedFormatter(zonedPartsFormatters, timeZone, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -331,32 +349,29 @@ export function computeSunsetUtc(
 }
 
 export function formatTimeInTz(date: Date, timeZone: string): string {
-  return date.toLocaleTimeString("en-US", {
+  return getCachedFormatter(timeFormatters, timeZone, {
     hour: "numeric",
     minute: "2-digit",
-    timeZone,
-  });
+  }).format(date);
 }
 
 export function formatDateHeadingInTz(date: Date, timeZone: string): string {
-  return date.toLocaleDateString("en-US", {
+  return getCachedFormatter(dateHeadingFormatters, timeZone, {
     weekday: "short",
     month: "short",
     day: "numeric",
-    timeZone,
-  });
+  }).format(date);
 }
 
 export function formatFullDateTimeInTz(date: Date, timeZone: string): string {
-  return date.toLocaleString("en-US", {
+  return getCachedFormatter(fullDateTimeFormatters, timeZone, {
     weekday: "long",
     month: "long",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
-    timeZone,
-  });
+  }).format(date);
 }
 
 export function parseClockTime(raw: string): { hour: number; minute: number } | null {

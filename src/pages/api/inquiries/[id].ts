@@ -136,6 +136,7 @@ export const POST: APIRoute = async (context) => {
       const source = normalizeInquirySource(String(form.get("source") ?? ""));
       const jobId = String(form.get("jobId") ?? "").trim();
       let linkedJobId: string | null = inquiry.jobId;
+      let promoteBooked = false;
       if (jobId === "") {
         linkedJobId = null;
       } else if (jobId !== inquiry.jobId) {
@@ -145,7 +146,7 @@ export const POST: APIRoute = async (context) => {
         });
         linkedJobId = job?.id ?? inquiry.jobId;
         if (job && (job.status === "booked" || job.status === "completed")) {
-          await update({ status: "booked", bookedAt: inquiry.bookedAt ?? now });
+          promoteBooked = true;
         }
       }
       await update({
@@ -153,6 +154,13 @@ export const POST: APIRoute = async (context) => {
         sourceDetail:
           String(form.get("sourceDetail") ?? "").trim().slice(0, 500) || null,
         jobId: linkedJobId,
+        ...(promoteBooked
+          ? {
+              status: "booked",
+              bookedAt: inquiry.bookedAt ?? now,
+              smsFollowUpDueAt: null,
+            }
+          : {}),
       });
       return context.redirect(`${base}?notice=inquiry_updated`);
     }

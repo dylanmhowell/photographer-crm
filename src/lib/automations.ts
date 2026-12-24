@@ -1,4 +1,4 @@
-import { eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, like, or } from "drizzle-orm";
 import type { Db } from "../db";
 import { emailLog, jobs, type MessageTemplate } from "../db/schema";
 import { resolveBrand } from "./brand";
@@ -20,8 +20,9 @@ function startOfUtcDay(d: Date): Date {
 
 export async function runDailyAutomations(db: Db, env: AppEnv) {
   const today = startOfUtcDay(new Date());
+  // Only booked and completed jobs can ever trigger questionnaires, final reminders, or post-event messages.
   const activeJobs = await db.query.jobs.findMany({
-    where: ne(jobs.status, "cancelled"),
+    where: inArray(jobs.status, ["booked", "completed"]),
     with: {
       client: true,
       workspace: true,
@@ -33,13 +34,15 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
   // Load templates once per workspace (ensuring built-in defaults exist).
   const workspaceIds = [...new Set(activeJobs.map((j) => j.workspaceId))];
   const templatesByWorkspace = new Map<string, MessageTemplate[]>();
-  for (const workspaceId of workspaceIds) {
-    const list = await listWorkspaceTemplates(db, workspaceId);
-    templatesByWorkspace.set(
-      workspaceId,
-      list.filter((t) => t.enabled),
-    );
-  }
+  await Promise.all(
+    workspaceIds.map(async (workspaceId) => {
+      const list = await listWorkspaceTemplates(db, workspaceId);
+      templatesByWorkspace.set(
+        workspaceId,
+        list.filter((t) => t.enabled),
+      );
+    }),
+  );
 
   // Preload sent custom-template delivery keys to guarantee idempotency across cron runs.
   const activeJobIds = activeJobs.map((j) => j.id);
@@ -48,7 +51,12 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
     const existingLogs = await db
       .select({ jobId: emailLog.jobId, kind: emailLog.kind })
       .from(emailLog)
-      .where(inArray(emailLog.jobId, activeJobIds));
+      .where(
+        and(
+          inArray(emailLog.jobId, activeJobIds),
+          or(like(emailLog.kind, "template:%"), like(emailLog.kind, "sms:template:%")),
+        ),
+      );
     for (const row of existingLogs) {
       if (row.jobId) {
         sentKeys.add(`${row.jobId}::${row.kind}`);
@@ -105,28 +113,36 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
 
           for (const tpl of qTemplates) {
             if (tpl.channel === "email") {
-              const subject =
-                renderEmailSubject(
-                  tpl.subject || "Questionnaire for your upcoming session",
-                  vars,
-                ) || "Questionnaire for your upcoming session";
-              await sendEmail(db, env, {
-                workspaceId: job.workspaceId,
-                jobId: job.id,
-                kind: "questionnaire",
-                to: job.client.email,
-                subject,
-                html: renderBrandedTemplateEmail({
-                  brand,
-                  studioName: studio,
-                  studioInfo: job.workspace,
-                  bodyTemplate: tpl.body,
-                  ctaLabel: tpl.ctaLabel,
-                  portalUrl,
-                  vars,
-                }),
-              });
-              processedAny = true;
+              try {
+                const subject =
+                  renderEmailSubject(
+                    tpl.subject || "Questionnaire for your upcoming session",
+                    vars,
+                  ) || "Questionnaire for your upcoming session";
+                await sendEmail(db, env, {
+                  workspaceId: job.workspaceId,
+                  jobId: job.id,
+                  kind: "questionnaire",
+                  to: job.client.email,
+                  subject,
+                  html: renderBrandedTemplateEmail({
+                    brand,
+                    studioName: studio,
+                    studioInfo: job.workspace,
+                    bodyTemplate: tpl.body,
+                    ctaLabel: tpl.ctaLabel,
+                    portalUrl,
+                    vars,
+                  }),
+                });
+                processedAny = true;
+              } catch (err) {
+                console.error("Questionnaire email failed", {
+                  jobId: job.id,
+                  templateId: tpl.id,
+                  err,
+                });
+              }
             } else if (tpl.channel === "sms" && job.client.phone) {
               try {
                 const sms = await sendSms(db, env, {
@@ -161,11 +177,11 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
       }
     }
 
-    // 2. Built-in / package-driven: Final payment reminder
+    // 2. Built-in / package-driven: Final payment reminder (only for booked jobs with pending final payment)
     const finalPayment = job.payments.find(
-      (p) => p.kind === "final" && p.status !== "completed" && p.dueAt,
+      (p) => p.kind === "final" && p.status === "pending" && p.dueAt,
     );
-    if (!isCompleted && finalPayment?.dueAt && !job.finalReminderSentAt) {
+    if (job.status === "booked" && finalPayment?.dueAt && !job.finalReminderSentAt) {
       const reminderDays = job.automations.finalReminderDaysBeforeDue ?? 7;
       const sendOn = startOfUtcDay(addDays(finalPayment.dueAt, -reminderDays));
       if (sendOn.getTime() <= today.getTime()) {
@@ -190,28 +206,36 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
 
           for (const tpl of rTemplates) {
             if (tpl.channel === "email") {
-              const subject =
-                renderEmailSubject(
-                  tpl.subject || "Reminder: final payment due soon",
-                  vars,
-                ) || "Reminder: final payment due soon";
-              await sendEmail(db, env, {
-                workspaceId: job.workspaceId,
-                jobId: job.id,
-                kind: "final_payment_reminder",
-                to: job.client.email,
-                subject,
-                html: renderBrandedTemplateEmail({
-                  brand,
-                  studioName: studio,
-                  studioInfo: job.workspace,
-                  bodyTemplate: tpl.body,
-                  ctaLabel: tpl.ctaLabel,
-                  portalUrl,
-                  vars,
-                }),
-              });
-              processedAny = true;
+              try {
+                const subject =
+                  renderEmailSubject(
+                    tpl.subject || "Reminder: final payment due soon",
+                    vars,
+                  ) || "Reminder: final payment due soon";
+                await sendEmail(db, env, {
+                  workspaceId: job.workspaceId,
+                  jobId: job.id,
+                  kind: "final_payment_reminder",
+                  to: job.client.email,
+                  subject,
+                  html: renderBrandedTemplateEmail({
+                    brand,
+                    studioName: studio,
+                    studioInfo: job.workspace,
+                    bodyTemplate: tpl.body,
+                    ctaLabel: tpl.ctaLabel,
+                    portalUrl,
+                    vars,
+                  }),
+                });
+                processedAny = true;
+              } catch (err) {
+                console.error("Final reminder email failed", {
+                  jobId: job.id,
+                  templateId: tpl.id,
+                  err,
+                });
+              }
             } else if (tpl.channel === "sms" && job.client.phone) {
               try {
                 const sms = await sendSms(db, env, {
@@ -298,26 +322,34 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
         if (sentKeys.has(deliveryKey)) continue;
 
         if (tpl.channel === "email") {
-          const subject =
-            renderEmailSubject(tpl.subject || tpl.name, vars) || tpl.name;
-          await sendEmail(db, env, {
-            workspaceId: job.workspaceId,
-            jobId: job.id,
-            kind: rawKind,
-            to: job.client.email,
-            subject,
-            html: renderBrandedTemplateEmail({
-              brand,
-              studioName: studio,
-              studioInfo: job.workspace,
-              bodyTemplate: tpl.body,
-              ctaLabel: tpl.ctaLabel,
-              portalUrl,
-              vars,
-            }),
-          });
-          sentKeys.add(deliveryKey);
-          customEmails += 1;
+          try {
+            const subject =
+              renderEmailSubject(tpl.subject || tpl.name, vars) || tpl.name;
+            await sendEmail(db, env, {
+              workspaceId: job.workspaceId,
+              jobId: job.id,
+              kind: rawKind,
+              to: job.client.email,
+              subject,
+              html: renderBrandedTemplateEmail({
+                brand,
+                studioName: studio,
+                studioInfo: job.workspace,
+                bodyTemplate: tpl.body,
+                ctaLabel: tpl.ctaLabel,
+                portalUrl,
+                vars,
+              }),
+            });
+            sentKeys.add(deliveryKey);
+            customEmails += 1;
+          } catch (err) {
+            console.error("Custom template email failed", {
+              jobId: job.id,
+              templateId: tpl.id,
+              err,
+            });
+          }
         } else if (tpl.channel === "sms" && job.client.phone) {
           try {
             const sms = await sendSms(db, env, {

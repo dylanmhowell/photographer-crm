@@ -18,8 +18,10 @@ async function handleCron(context: Parameters<APIRoute>[0]) {
     return new Response("Unauthorized", { status: 401 });
   }
 
-  const result = await runDailyAutomations(db, env);
-  const followUps = await runInquiryFollowUps(db, env);
+  const [result, followUps] = await Promise.all([
+    runDailyAutomations(db, env),
+    runInquiryFollowUps(db, env),
+  ]);
   return Response.json({ ok: true, ...result, ...followUps });
 }
 

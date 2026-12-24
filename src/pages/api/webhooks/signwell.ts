@@ -23,8 +23,9 @@ function isRecipientSigned(doc: SignWellDocument, email: string): boolean {
 export const POST: APIRoute = async (context) => {
   const { db, env } = await getAppContext(context);
 
-  // Fail closed: never process unauthenticated webhooks when SIGNWELL_WEBHOOK_ID is unset.
-  if (!env.SIGNWELL_WEBHOOK_ID) {
+  // Fail closed: require both SIGNWELL_WEBHOOK_ID and SIGNWELL_API_KEY so we can always
+  // verify authoritative document state from SignWell's API (SignWell's HMAC only signs type@time).
+  if (!env.SIGNWELL_WEBHOOK_ID || !isSignWellConfigured(env)) {
     return new Response("SignWell webhook not configured", { status: 503 });
   }
 

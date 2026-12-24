@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, notInArray, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import {
   bookings,
@@ -22,6 +22,7 @@ import { computeAvailability, getPrimaryCallBookingType } from "./scheduling";
 import { escapeHtml } from "./security";
 import { isTwilioConfigured, normalizePhone, sendSms } from "./sms";
 import {
+  addDaysToDateKey,
   formatDateHeadingInTz,
   parseDateKey,
   formatTimeInTz,
@@ -57,7 +58,7 @@ const SOURCE_KEYS = new Set<string>(INQUIRY_SOURCES.map((s) => s.key));
 
 const SOURCE_PATTERNS: [RegExp, InquirySourceKey][] = [
   [/insta|\big\b/i, "instagram"],
-  [/facebook|\bfb\b|meta/i, "facebook"],
+  [/facebook|\bfb\b|\bmeta\b/i, "facebook"],
   [/tik ?tok/i, "tiktok"],
   [/pinterest|\bpin\b/i, "pinterest"],
   [/knot/i, "the_knot"],
@@ -151,6 +152,9 @@ export function isInquiryBooked(inquiry: {
   status: InquiryStatus;
   job?: { status: string } | null;
 }): boolean {
+  if (inquiry.status === "spam" || inquiry.status === "lost") {
+    return false;
+  }
   return (
     inquiry.status === "booked" ||
     inquiry.job?.status === "booked" ||
@@ -161,16 +165,16 @@ export function isInquiryBooked(inquiry: {
 // --- Parsing website form payloads ---------------------------------------------
 
 const FIELD_ALIASES = {
-  name: ["name", "full_name", "fullname", "your_name", "your-name", "contact_name"],
+  name: ["name", "full_name", "fullname", "your_name", "contact_name"],
   firstName: ["first_name", "firstname", "fname", "first"],
   lastName: ["last_name", "lastname", "lname", "last"],
   partnerName: ["partner_name", "partnername", "fiance", "fiancee", "partner", "spouse_name"],
-  email: ["email", "email_address", "your_email", "your-email", "e-mail", "mail"],
-  phone: ["phone", "phone_number", "tel", "telephone", "mobile", "cell", "your-phone"],
+  email: ["email", "email_address", "your_email", "e_mail", "mail"],
+  phone: ["phone", "phone_number", "tel", "telephone", "mobile", "cell", "your_phone"],
   eventType: ["event_type", "eventtype", "type", "session_type", "service", "inquiry_type", "shoot_type"],
   eventDate: ["event_date", "eventdate", "wedding_date", "weddingdate", "date", "session_date", "preferred_date"],
   location: ["location", "venue", "event_location", "venue_name", "city"],
-  message: ["message", "details", "notes", "comments", "comment", "about", "tell_me_more", "your-message", "body"],
+  message: ["message", "details", "notes", "comments", "comment", "about", "tell_me_more", "your_message", "body"],
   source: ["source", "how_did_you_hear", "how_heard", "hear_about", "heard_about", "referral_source", "lead_source", "how_did_you_find_me", "how_did_you_find_us"],
   utmSource: ["utm_source"],
   utmMedium: ["utm_medium"],
@@ -187,7 +191,6 @@ const IGNORED_FIELDS = new Set([
   "redirect_url",
   "thank_you_url",
   "form_name",
-  "form-name",
   "_subject",
   "submit",
   ...HONEYPOT_FIELDS,
@@ -216,7 +219,7 @@ export type ParseInquiryResult =
   | { ok: false; error: "invalid_email" | "missing_name" };
 
 function normKey(key: string): string {
-  return key.trim().toLowerCase().replace(/[\s.]+/g, "_");
+  return key.trim().toLowerCase().replace(/[\s.-]+/g, "_");
 }
 
 function clip(value: string | null | undefined, max: number): string | null {
@@ -241,11 +244,16 @@ export function parseInquiryDate(raw: string | null | undefined): string | null 
     const key = `${year}-${us[1]!.padStart(2, "0")}-${us[2]!.padStart(2, "0")}`;
     return parseDateKey(key) ? key : null;
   }
-  if (!/\d{4}/.test(value) || !/\d{1,2}(st|nd|rd|th)?\b/.test(value.replace(/\d{4}/, ""))) {
+  const withoutYear = value.replace(/\b\d{4}\b/, "");
+  const dayMatch = withoutYear.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/i);
+  if (!/\b\d{4}\b/.test(value) || !dayMatch) {
     return null;
   }
-  const parsed = new Date(`${value.replace(/(\d)(st|nd|rd|th)\b/g, "$1")} 12:00 UTC`);
+  const expectedDay = Number(dayMatch[1]);
+  const parsed = new Date(`${value.replace(/(\d)(st|nd|rd|th)\b/gi, "$1")} 12:00 UTC`);
   if (Number.isNaN(parsed.getTime())) return null;
+  // Guard against JS Date rollover (e.g. "June 31, 2027" -> July 1, "Feb 30, 2027" -> Mar 2).
+  if (parsed.getUTCDate() !== expectedDay) return null;
   return parsed.toISOString().slice(0, 10);
 }
 
@@ -341,8 +349,17 @@ export async function checkInquiryDate(opts: {
   if (!parsed) return { status: "unknown", details: [], checkedAt };
 
   const timeZone = workspace.timezone || "America/Denver";
+  const nextDateKey = addDaysToDateKey(dateKey!, 1);
+  const nextParsed = parseDateKey(nextDateKey)!;
   const dayStart = zonedWallTimeToUtc(parsed.year, parsed.month, parsed.day, 0, 0, timeZone);
-  const dayEnd = new Date(dayStart.getTime() + 24 * 3_600_000);
+  const dayEnd = zonedWallTimeToUtc(
+    nextParsed.year,
+    nextParsed.month,
+    nextParsed.day,
+    0,
+    0,
+    timeZone,
+  );
 
   const [dayJobs, dayBookings, external] = await Promise.all([
     db.query.jobs.findMany({
@@ -359,7 +376,7 @@ export async function checkInquiryDate(opts: {
         eq(bookings.workspaceId, workspace.id),
         eq(bookings.status, "confirmed"),
         lt(bookings.startsAt, dayEnd),
-        gte(bookings.endsAt, dayStart),
+        gt(bookings.endsAt, dayStart),
       ),
       with: { bookingType: true },
     }),
@@ -859,8 +876,9 @@ export async function sendInquiryReply(opts: {
     : null;
   const latestEnd = new Date(slots[slots.length - 1]!.endsAt);
 
+  const inviteId = createId();
   await db.insert(callSlotInvites).values({
-    id: createId(),
+    id: inviteId,
     workspaceId: workspace.id,
     jobId: inquiry.jobId,
     inquiryId: inquiry.id,
@@ -872,6 +890,23 @@ export async function sendInquiryReply(opts: {
     expiresAt: new Date(latestEnd.getTime() + 24 * 3_600_000),
   });
 
+  const html = renderInquiryEmailHtml({ workspace, body: opts.body, slots, inviteUrl, fullBookingUrl });
+  let emailResult;
+  try {
+    emailResult = await sendEmail(db, env, {
+      workspaceId: workspace.id,
+      jobId: inquiry.jobId ?? undefined,
+      kind: "inquiry_reply",
+      to: inquiry.email,
+      subject: opts.subject,
+      html,
+    });
+  } catch (err) {
+    // Clean up orphaned invite if Resend fails so the DB doesn't accumulate dead invites.
+    await db.delete(callSlotInvites).where(eq(callSlotInvites.id, inviteId)).catch(() => {});
+    throw err;
+  }
+
   if (inquiry.jobId) {
     await recordProposalEvent(db, {
       workspaceId: workspace.id,
@@ -881,25 +916,17 @@ export async function sendInquiryReply(opts: {
     });
   }
 
-  const html = renderInquiryEmailHtml({ workspace, body: opts.body, slots, inviteUrl, fullBookingUrl });
-  const emailResult = await sendEmail(db, env, {
-    workspaceId: workspace.id,
-    jobId: inquiry.jobId ?? undefined,
-    kind: "inquiry_reply",
-    to: inquiry.email,
-    subject: opts.subject,
-    html,
-  });
-
   const now = new Date();
-  const finalSms = opts.smsBody?.trim()
-    ? renderInquirySms(opts.smsBody, slots, inviteUrl, timeZone)
-    : null;
+  const wantsSms = opts.smsTiming !== "none";
+  const finalSms =
+    wantsSms && opts.smsBody?.trim()
+      ? renderInquirySms(opts.smsBody, slots, inviteUrl, timeZone)
+      : null;
   let sms: SendInquiryReplyResult["sms"] = "skipped";
   let smsFollowUpDueAt: Date | null = null;
-  let smsFollowUpSentAt: Date | null = null;
+  let smsFollowUpSentAt: Date | null = inquiry.smsFollowUpSentAt ?? null;
 
-  if (finalSms && opts.smsTiming !== "none" && normalizePhone(inquiry.phone)) {
+  if (finalSms && normalizePhone(inquiry.phone)) {
     if (!isTwilioConfigured(env)) {
       sms = "manual";
     } else if (opts.smsTiming === "next_day") {
@@ -937,7 +964,7 @@ export async function sendInquiryReply(opts: {
       draftBody: opts.body,
       draftSmsBody: opts.smsBody,
       draftSlots: slots,
-      smsBody: finalSms,
+      smsBody: finalSms ?? (inquiry.smsFollowUpSentAt ? inquiry.smsBody : null),
       smsFollowUpDueAt,
       smsFollowUpSentAt,
       updatedAt: now,
@@ -979,15 +1006,15 @@ export async function runInquiryFollowUps(db: Db, env: AppEnv): Promise<{ inquir
   });
 
   let inquiryTexts = 0;
+  const clearIds: string[] = [];
+  const twilioReady = isTwilioConfigured(env);
+
   for (const inquiry of due) {
     if (inquiry.status !== "replied" || !inquiry.smsBody || !inquiry.phone) {
-      await db
-        .update(inquiries)
-        .set({ smsFollowUpDueAt: null, updatedAt: now })
-        .where(eq(inquiries.id, inquiry.id));
+      clearIds.push(inquiry.id);
       continue;
     }
-    if (!isTwilioConfigured(env)) break;
+    if (!twilioReady) continue;
     try {
       const result = await sendSms(db, env, {
         workspaceId: inquiry.workspaceId,
@@ -1007,7 +1034,17 @@ export async function runInquiryFollowUps(db: Db, env: AppEnv): Promise<{ inquir
         .where(eq(inquiries.id, inquiry.id));
     } catch (err) {
       console.error("Scheduled inquiry SMS failed", { inquiryId: inquiry.id, err });
+      // Clear due timestamp so permanent failures (landline/opt-out) don't retry infinitely;
+      // the studio can still send manually from the inquiry page.
+      clearIds.push(inquiry.id);
     }
+  }
+
+  if (clearIds.length > 0) {
+    await db
+      .update(inquiries)
+      .set({ smsFollowUpDueAt: null, updatedAt: now })
+      .where(inArray(inquiries.id, clearIds));
   }
   return { inquiryTexts };
 }

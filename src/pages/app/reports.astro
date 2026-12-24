@@ -11,13 +11,32 @@ if (auth.redirected) return auth.response;
 
 const { db, workspace } = auth;
 
-const [allPayments, openJobs] = await Promise.all([
+const [allPayments, openJobs, rawInquiries] = await Promise.all([
   db.query.payments.findMany({
     where: and(eq(payments.workspaceId, workspace.id), eq(payments.status, "completed")),
+    columns: { amountCents: true, paidAt: true, updatedAt: true },
   }),
   db.query.jobs.findMany({
     where: and(eq(jobs.workspaceId, workspace.id), ne(jobs.status, "cancelled")),
-    with: { payments: true },
+    columns: { id: true, eventDate: true },
+    with: {
+      payments: {
+        columns: { status: true, amountCents: true, dueAt: true },
+      },
+    },
+  }),
+  db.query.inquiries.findMany({
+    where: and(eq(inquiries.workspaceId, workspace.id), ne(inquiries.status, "spam")),
+    columns: {
+      id: true,
+      jobId: true,
+      status: true,
+      source: true,
+      createdAt: true,
+      repliedAt: true,
+      callBookedAt: true,
+    },
+    with: { job: { columns: { status: true, packageTotalCents: true } } },
   }),
 ]);
 
@@ -49,11 +68,13 @@ for (const payment of allPayments) {
   bucketFor(when).received += payment.amountCents;
 }
 
+let totalExpected = 0;
 for (const job of openJobs) {
   for (const payment of job.payments) {
-    if (payment.status === "completed") continue;
+    if (payment.status !== "pending") continue;
     const when = payment.dueAt ?? job.eventDate;
     bucketFor(when).expected += payment.amountCents;
+    totalExpected += payment.amountCents;
   }
 }
 
@@ -78,7 +99,6 @@ for (let i = -2; i <= 5; i++) {
 
 const maxValue = Math.max(1, ...chart.flatMap((b) => [b.received, b.expected]));
 const totalReceived = allPayments.reduce((s, p) => s + p.amountCents, 0);
-const totalExpected = chart.reduce((s, b) => s + b.expected, 0);
 
 // --- Inquiries ---
 const RANGES = [
@@ -90,12 +110,7 @@ const RANGES = [
 const activeRange = RANGES.find((r) => r.key === Astro.url.searchParams.get("range")) ?? RANGES[2];
 const rangeStart = activeRange.days ? new Date(now.getTime() - activeRange.days * 86_400_000) : null;
 
-const allInquiries = (
-  await db.query.inquiries.findMany({
-    where: and(eq(inquiries.workspaceId, workspace.id), ne(inquiries.status, "spam")),
-    with: { job: { columns: { status: true, packageTotalCents: true } } },
-  })
-).map((inq) => ({ ...inq, isBooked: isInquiryBooked(inq) }));
+const allInquiries = rawInquiries.map((inq) => ({ ...inq, isBooked: isInquiryBooked(inq) }));
 const rangeInquiries = rangeStart
   ? allInquiries.filter((i) => i.createdAt >= rangeStart)
   : allInquiries;
@@ -106,7 +121,16 @@ const callCount = rangeInquiries.filter(
   (i) => i.callBookedAt || i.status === "call_booked" || i.isBooked,
 ).length;
 const bookedInquiries = rangeInquiries.filter((i) => i.isBooked);
-const bookedRevenue = bookedInquiries.reduce((s, i) => s + (i.job?.packageTotalCents ?? 0), 0);
+// Deduplicate booked revenue by jobId so multiple inquiries linked to the same job aren't double-counted.
+const countedRevenueJobIds = new Set<string>();
+let bookedRevenue = 0;
+for (const inq of bookedInquiries) {
+  if (inq.jobId) {
+    if (countedRevenueJobIds.has(inq.jobId)) continue;
+    countedRevenueJobIds.add(inq.jobId);
+  }
+  bookedRevenue += inq.job?.packageTotalCents ?? 0;
+}
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "—");
 
 const responseHours = rangeInquiries
@@ -119,35 +143,47 @@ const medianResponse = responseHours.length
 const formatHours = (h: number) =>
   h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${h.toFixed(1)} hrs` : `${Math.round(h / 24)} days`;
 
-const bySource = new Map<string, { total: number; calls: number; booked: number; revenue: number }>();
+const bySource = new Map<string, { total: number; calls: number; booked: number; revenue: number; seenJobIds: Set<string> }>();
 for (const inq of rangeInquiries) {
-  const row = bySource.get(inq.source) ?? { total: 0, calls: 0, booked: 0, revenue: 0 };
+  const row = bySource.get(inq.source) ?? {
+    total: 0,
+    calls: 0,
+    booked: 0,
+    revenue: 0,
+    seenJobIds: new Set<string>(),
+  };
   row.total += 1;
   if (inq.callBookedAt || inq.status === "call_booked" || inq.isBooked) row.calls += 1;
   if (inq.isBooked) {
     row.booked += 1;
-    row.revenue += inq.job?.packageTotalCents ?? 0;
+    if (!inq.jobId || !row.seenJobIds.has(inq.jobId)) {
+      if (inq.jobId) row.seenJobIds.add(inq.jobId);
+      row.revenue += inq.job?.packageTotalCents ?? 0;
+    }
   }
   bySource.set(inq.source, row);
 }
 const sourceRows = [...bySource.entries()]
-  .map(([source, row]) => ({ source, ...row }))
+  .map(([source, row]) => ({ source, total: row.total, calls: row.calls, booked: row.booked, revenue: row.revenue }))
   .sort((a, b) => b.total - a.total || b.booked - a.booked);
 const maxSourceTotal = Math.max(1, ...sourceRows.map((r) => r.total));
 
 const inquiryMonths: { key: string; label: string; total: number; booked: number }[] = [];
+const inquiryMonthMap = new Map<string, { key: string; label: string; total: number; booked: number }>();
 for (let i = -11; i <= 0; i++) {
   const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1));
-  inquiryMonths.push({
+  const entry = {
     key: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
     label: d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }),
     total: 0,
     booked: 0,
-  });
+  };
+  inquiryMonths.push(entry);
+  inquiryMonthMap.set(entry.key, entry);
 }
 for (const inq of allInquiries) {
   const key = `${inq.createdAt.getUTCFullYear()}-${String(inq.createdAt.getUTCMonth() + 1).padStart(2, "0")}`;
-  const bucket = inquiryMonths.find((m) => m.key === key);
+  const bucket = inquiryMonthMap.get(key);
   if (!bucket) continue;
   bucket.total += 1;
   if (inq.isBooked) bucket.booked += 1;
@@ -288,7 +324,7 @@ const maxMonthTotal = Math.max(1, ...inquiryMonths.map((m) => m.total));
       <dd>{formatCents(totalReceived)}</dd>
     </div>
     <div>
-      <dt>Expected (next months)</dt>
+      <dt>Expected (all open)</dt>
       <dd>{formatCents(totalExpected)}</dd>
     </div>
   </dl>
