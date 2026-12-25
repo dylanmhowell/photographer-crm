@@ -34,3 +34,4 @@ pnpm-debug.log*
 .cloudflare/state/
 worker-configuration.d.ts
 .neon
+.website-pr/
