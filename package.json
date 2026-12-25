@@ -12,7 +12,7 @@
     "build": "astro build",
     "check": "astro check",
     "check:ts": "tsc --noEmit --incremental --tsBuildInfoFile .astro/tsconfig.tsbuildinfo",
-    "test": "node --import ./scripts/ts-loader.mjs --test tests",
+    "test": "node --import ./scripts/ts-loader.mjs --test tests/*.test.ts",
     "preview": "astro preview",
     "deploy": "astro build && cf deploy --prebuilt",
     "deploy:demo": "astro build --mode demo && cf deploy --prebuilt",
