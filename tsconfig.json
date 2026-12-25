@@ -6,6 +6,10 @@
     "./.cloudflare/types/index.d.ts"
   ],
   "exclude": [
-    "dist"
+    "dist",
+    ".cloudflare/output",
+    ".cloudflare/state",
+    ".wrangler",
+    ".website-pr"
   ]
 }
