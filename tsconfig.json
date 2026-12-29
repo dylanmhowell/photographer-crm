@@ -7,9 +7,10 @@
   ],
   "exclude": [
     "dist",
-    ".website-pr",
+    ".cloudflare/output",
+    ".cloudflare/state",
     ".wrangler",
-    ".cloudflare",
+    ".website-pr",
     ".neon"
   ]
 }
