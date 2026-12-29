@@ -5,6 +5,8 @@ import {
   filterJobsByTab,
   inferActiveJobStatus,
   isActiveJobStatus,
+  isStrongDeleteConfirmed,
+  resolveJobStatusAction,
 } from "../src/lib/jobs";
 import { resolveError, resolveNotice } from "../src/lib/notices";
 
@@ -45,7 +47,7 @@ describe("assessJobDeletionRisk", () => {
     assert.equal(risk.hasSignedContract, false);
   });
 
-  it("flags jobs with client signature, photographer counter-signature, or SignWell document", () => {
+  it("flags jobs with client signature, photographer counter-signature, SignWell document, or paid+signed", () => {
     const clientSigned = assessJobDeletionRisk({
       clientSignedAt: new Date("2026-05-01T12:00:00Z"),
       photographerSignedAt: null,
@@ -58,6 +60,16 @@ describe("assessJobDeletionRisk", () => {
     assert.equal(clientSigned.hasPhotographerSignature, false);
     assert.equal(clientSigned.hasSignwellDocument, false);
 
+    const photographerSignedOnly = assessJobDeletionRisk({
+      clientSignedAt: null,
+      photographerSignedAt: new Date("2026-05-02T12:00:00Z"),
+      signwellDocumentId: null,
+      payments: [],
+    });
+    assert.equal(photographerSignedOnly.requiresStrongConfirmation, true);
+    assert.equal(photographerSignedOnly.hasSignedContract, true);
+    assert.equal(photographerSignedOnly.hasPhotographerSignature, true);
+
     const signwellOnly = assessJobDeletionRisk({
       clientSignedAt: null,
       photographerSignedAt: null,
@@ -67,6 +79,17 @@ describe("assessJobDeletionRisk", () => {
     assert.equal(signwellOnly.requiresStrongConfirmation, true);
     assert.equal(signwellOnly.hasSignedContract, true);
     assert.equal(signwellOnly.hasSignwellDocument, true);
+
+    const paidAndSigned = assessJobDeletionRisk({
+      clientSignedAt: new Date("2026-05-01T12:00:00Z"),
+      photographerSignedAt: new Date("2026-05-02T12:00:00Z"),
+      signwellDocumentId: "sw_doc_456",
+      payments: [{ status: "completed", amountCents: 150_000 }],
+    });
+    assert.equal(paidAndSigned.requiresStrongConfirmation, true);
+    assert.equal(paidAndSigned.hasCompletedPayments, true);
+    assert.equal(paidAndSigned.hasSignedContract, true);
+    assert.equal(paidAndSigned.paidCents, 150_000);
   });
 });
 
@@ -85,6 +108,16 @@ describe("inferActiveJobStatus", () => {
         payments: [{ status: "completed", kind: "booking" }],
       }),
       "booked",
+    );
+  });
+
+  it("does not promote to booked on a final-only payment without booking/retainer", () => {
+    assert.equal(
+      inferActiveJobStatus({
+        clientSignedAt: null,
+        payments: [{ status: "completed", kind: "final" }],
+      }),
+      "proposal",
     );
   });
 
@@ -112,6 +145,81 @@ describe("inferActiveJobStatus", () => {
         payments: [{ status: "pending", kind: "booking" }],
       }),
       "proposal",
+    );
+  });
+});
+
+describe("resolveJobStatusAction & isStrongDeleteConfirmed", () => {
+  it("validates complete, cancel, and reopen transitions", () => {
+    assert.deepEqual(
+      resolveJobStatusAction(
+        { status: "booked", clientSignedAt: null, payments: [] },
+        "complete",
+      ),
+      { ok: true, nextStatus: "completed", changed: true },
+    );
+    assert.deepEqual(
+      resolveJobStatusAction(
+        { status: "completed", clientSignedAt: null, payments: [] },
+        "complete",
+      ),
+      { ok: true, nextStatus: "completed", changed: false },
+    );
+    assert.deepEqual(
+      resolveJobStatusAction(
+        { status: "cancelled", clientSignedAt: null, payments: [] },
+        "complete",
+      ),
+      { ok: false, error: "job_invalid_action" },
+    );
+    assert.deepEqual(
+      resolveJobStatusAction(
+        { status: "booked", clientSignedAt: null, payments: [] },
+        "reopen",
+      ),
+      { ok: false, error: "job_invalid_action" },
+    );
+    assert.deepEqual(
+      resolveJobStatusAction(
+        {
+          status: "cancelled",
+          clientSignedAt: new Date("2026-05-01T12:00:00Z"),
+          payments: [{ status: "completed", kind: "retainer" }],
+        },
+        "reopen",
+      ),
+      { ok: true, nextStatus: "booked", changed: true },
+    );
+  });
+
+  it("enforces strong delete confirmation only when risk requires it", () => {
+    assert.equal(
+      isStrongDeleteConfirmed(
+        { requiresStrongConfirmation: false },
+        { confirmText: "", acknowledged: false },
+      ),
+      true,
+    );
+    assert.equal(
+      isStrongDeleteConfirmed(
+        { requiresStrongConfirmation: true },
+        { confirmText: "DELETE", acknowledged: false },
+      ),
+      false,
+    );
+    assert.equal(
+      isStrongDeleteConfirmed(
+        { requiresStrongConfirmation: true },
+        { confirmText: "WRONG", acknowledged: true },
+      ),
+      false,
+    );
+    assert.equal(
+      isStrongDeleteConfirmed(
+        { requiresStrongConfirmation: true },
+        { confirmText: " delete ", acknowledged: true },
+      ),
+      true,
     );
   });
 });

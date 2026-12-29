@@ -480,3 +480,49 @@ export function filterJobsByTab<T extends { status: string }>(
   if (tab === "active") return list.filter((j) => isActiveJobStatus(j.status));
   return list.filter((j) => j.status === tab);
 }
+
+export type JobLifecycleTransitionResult =
+  | { ok: true; nextStatus: JobStatus; changed: boolean }
+  | { ok: false; error: "job_invalid_action" };
+
+export function resolveJobStatusAction(
+  job: {
+    status: JobStatus;
+    clientSignedAt: Date | null;
+    payments: readonly { status: string; kind: string }[];
+  },
+  action: "complete" | "cancel" | "reopen",
+): JobLifecycleTransitionResult {
+  if (action === "complete") {
+    if (job.status === "cancelled") {
+      return { ok: false, error: "job_invalid_action" };
+    }
+    return {
+      ok: true,
+      nextStatus: "completed",
+      changed: job.status !== "completed",
+    };
+  }
+
+  if (action === "cancel") {
+    return {
+      ok: true,
+      nextStatus: "cancelled",
+      changed: job.status !== "cancelled",
+    };
+  }
+
+  if (job.status !== "cancelled" && job.status !== "completed") {
+    return { ok: false, error: "job_invalid_action" };
+  }
+  const nextStatus = inferActiveJobStatus(job);
+  return { ok: true, nextStatus, changed: true };
+}
+
+export function isStrongDeleteConfirmed(
+  risk: Pick<JobDeletionRisk, "requiresStrongConfirmation">,
+  input: { confirmText: string; acknowledged: boolean },
+): boolean {
+  if (!risk.requiresStrongConfirmation) return true;
+  return input.acknowledged && input.confirmText.trim().toUpperCase() === "DELETE";
+}

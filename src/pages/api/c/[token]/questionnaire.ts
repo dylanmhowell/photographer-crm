@@ -30,8 +30,11 @@ export const POST: APIRoute = async (context) => {
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
 
-  if (job.status === "cancelled" || job.status === "completed") {
+  if (job.status === "cancelled") {
     return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
+  }
+  if (job.status === "completed") {
+    return context.redirect(`/c/${safeToken}?notice=job_completed`);
   }
 
   if (job.questionnaireCompletedAt) {

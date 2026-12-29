@@ -63,7 +63,11 @@ const deleteConfirmSummary = [
   deletionRisk.hasCompletedPayments
     ? `${formatCents(deletionRisk.paidCents)} payment history`
     : null,
-  deletionRisk.hasSignedContract ? "signed contract record" : null,
+  deletionRisk.hasClientSignature || deletionRisk.hasPhotographerSignature
+    ? "signed contract record"
+    : deletionRisk.hasSignwellDocument
+      ? "SignWell e-sign document"
+      : null,
 ]
   .filter(Boolean)
   .join(" and ");
@@ -1102,6 +1106,14 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
           </p>
         </div>
 
+        {
+          error && errorCode === "job_invalid_action" && (
+            <p role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              {error}
+            </p>
+          )
+        }
+
         <div class="space-y-2.5 text-sm">
           {
             !isClosed && (
@@ -1187,6 +1199,13 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
           </summary>
 
           <div class="mt-3 space-y-3 text-xs">
+            {
+              error && errorCode === "job_delete_confirm_required" && (
+                <p role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
+                  {error}
+                </p>
+              )
+            }
             {
               deletionRisk.requiresStrongConfirmation ? (
                 <>
@@ -1276,7 +1295,8 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
                 <>
                   <p class="text-[var(--color-ink-muted)]">
                     Permanently deletes this job along with any pending payments, activity logs,
-                    and call invites. The client contact record and any sent email logs are kept.
+                    and call invites. The client contact record, sent email logs, and any already
+                    scheduled calls/bookings are kept.
                   </p>
                   <form
                     method="POST"
