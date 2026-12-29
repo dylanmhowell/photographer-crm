@@ -398,3 +398,85 @@ export async function getJobByClientToken(db: Db, token: string) {
     },
   });
 }
+
+export type JobStatus = typeof jobs.$inferSelect.status;
+
+export type JobDeletionRisk = {
+  hasCompletedPayments: boolean;
+  completedPaymentCount: number;
+  paidCents: number;
+  hasSignedContract: boolean;
+  hasClientSignature: boolean;
+  hasPhotographerSignature: boolean;
+  hasSignwellDocument: boolean;
+  requiresStrongConfirmation: boolean;
+};
+
+/**
+ * Summarize whether deleting a job would destroy real payment or contract records.
+ * Paid or signed jobs require explicit typed confirmation both in the UI and server-side.
+ */
+export function assessJobDeletionRisk(job: {
+  clientSignedAt: Date | null;
+  photographerSignedAt: Date | null;
+  signwellDocumentId: string | null;
+  payments: readonly { status: string; amountCents: number }[];
+}): JobDeletionRisk {
+  const completedPayments = job.payments.filter((p) => p.status === "completed");
+  const paidCents = completedPayments.reduce((sum, p) => sum + p.amountCents, 0);
+  const hasCompletedPayments = completedPayments.length > 0;
+  const hasClientSignature = Boolean(job.clientSignedAt);
+  const hasPhotographerSignature = Boolean(job.photographerSignedAt);
+  const hasSignwellDocument = Boolean(job.signwellDocumentId);
+  const hasSignedContract =
+    hasClientSignature || hasPhotographerSignature || hasSignwellDocument;
+
+  return {
+    hasCompletedPayments,
+    completedPaymentCount: completedPayments.length,
+    paidCents,
+    hasSignedContract,
+    hasClientSignature,
+    hasPhotographerSignature,
+    hasSignwellDocument,
+    requiresStrongConfirmation: hasCompletedPayments || hasSignedContract,
+  };
+}
+
+/**
+ * Derive the active status a completed or cancelled job should return to when reopened.
+ * Mirrors booking-confirmation logic in complete-payment.ts.
+ */
+export function inferActiveJobStatus(job: {
+  clientSignedAt: Date | null;
+  payments: readonly { status: string; kind: string }[];
+}): "booked" | "contract_signed" | "proposal" {
+  const hasBookingPayment = job.payments.some(
+    (p) =>
+      p.status === "completed" &&
+      (p.kind === "booking" || p.kind === "retainer"),
+  );
+  if (hasBookingPayment) return "booked";
+  if (job.clientSignedAt) return "contract_signed";
+  return "proposal";
+}
+
+export type JobListTab = "active" | "completed" | "cancelled" | "all";
+
+export function isActiveJobStatus(status: string): boolean {
+  return (
+    status === "lead" ||
+    status === "proposal" ||
+    status === "contract_signed" ||
+    status === "booked"
+  );
+}
+
+export function filterJobsByTab<T extends { status: string }>(
+  list: readonly T[],
+  tab: JobListTab,
+): T[] {
+  if (tab === "all") return [...list];
+  if (tab === "active") return list.filter((j) => isActiveJobStatus(j.status));
+  return list.filter((j) => j.status === tab);
+}
