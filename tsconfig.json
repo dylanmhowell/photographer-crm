@@ -10,6 +10,7 @@
     ".cloudflare/output",
     ".cloudflare/state",
     ".wrangler",
-    ".website-pr"
+    ".website-pr",
+    ".neon"
   ]
 }
