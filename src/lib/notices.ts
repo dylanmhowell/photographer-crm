@@ -17,6 +17,11 @@ export const NOTICE_MESSAGES = {
   counter_signed: "Contract counter-signed.",
   already_counter_signed: "Contract is already counter-signed.",
   job_cancelled: "This job has been cancelled.",
+  job_completed: "Job marked as completed.",
+  job_marked_cancelled:
+    "Job cancelled. Automations, signing, payments, and gallery sharing are now disabled.",
+  job_reopened: "Job reopened.",
+  job_deleted: "Job permanently deleted.",
   payment_not_found: "Payment not found.",
   payment_cancelled: "Payment was cancelled.",
   payment_received: "Payment received — thank you!",
@@ -137,6 +142,9 @@ export const ERROR_MESSAGES = {
   invalid_date: "Please choose a valid event date.",
   invalid_amount: "Please enter a valid non-negative package total.",
   job_create_failed: "Could not create job. Please check your inputs and try again.",
+  job_delete_confirm_required:
+    "To delete a paid or signed job, check the warning box and type DELETE to confirm.",
+  job_invalid_action: "That action isn't available for this job's current status.",
   invalid_client: "Please enter a valid name and email address.",
   client_create_failed: "Could not save client. Please check your inputs and try again.",
   client_update_failed: "Could not update client. Please check your inputs and try again.",

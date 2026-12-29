@@ -74,6 +74,7 @@ const showStudioFooter = Boolean(
 );
 const openPayment = nextOpenPayment(job.payments);
 const isCancelled = job.status === "cancelled";
+const isCompleted = job.status === "completed";
 const questionnaire =
   job.proposalSnapshot?.questionnaireTemplate ??
   job.package?.questionnaireTemplate ??
@@ -107,7 +108,8 @@ const finalDueDateLabel =
 const showQuestionnaire =
   !isCancelled &&
   Boolean(job.automations.questionnaireDaysBefore) &&
-  (job.status === "booked" || job.questionnaireSentAt || job.questionnaireCompletedAt);
+  (Boolean(job.questionnaireCompletedAt) ||
+    (!isCompleted && (job.status === "booked" || Boolean(job.questionnaireSentAt))));
 
 const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET);
@@ -539,6 +541,10 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
                 ) : isCancelled ? (
                   <p class="text-sm text-[var(--color-ink-muted)]">
                     This proposal has been cancelled and can no longer be signed.
+                  </p>
+                ) : isCompleted ? (
+                  <p class="text-sm text-[var(--color-ink-muted)]">
+                    This job has been marked completed and can no longer be signed.
                   </p>
                 ) : signwellConfigured ? (
                   <div class="grid gap-3">

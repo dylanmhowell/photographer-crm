@@ -9,9 +9,13 @@ import {
   isGalleryLockedByPayment,
   normalizeGalleryProviderId,
 } from "../../../lib/galleries";
-import { getJobForWorkspace } from "../../../lib/jobs";
+import {
+  assessJobDeletionRisk,
+  getJobForWorkspace,
+  inferActiveJobStatus,
+} from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
-import { resolveNotice } from "../../../lib/notices";
+import { resolveError, resolveNotice } from "../../../lib/notices";
 import { balanceDueCents, describeSchedule } from "../../../lib/payments-schedule";
 import {
   isAwaitingProposalSelection,
@@ -50,6 +54,23 @@ const previewPortalUrl = `${portalUrl}?preview=1`;
 const balance = balanceDueCents(job.packageTotalCents, job.payments);
 const awaitingSelection = isAwaitingProposalSelection(job);
 const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const errorCode = Astro.url.searchParams.get("error");
+const error = resolveError(errorCode);
+const deletionRisk = assessJobDeletionRisk(job);
+const reopenTargetStatus = inferActiveJobStatus(job);
+const isClosed = job.status === "completed" || job.status === "cancelled";
+const deleteConfirmSummary = [
+  deletionRisk.hasCompletedPayments
+    ? `${formatCents(deletionRisk.paidCents)} payment history`
+    : null,
+  deletionRisk.hasClientSignature || deletionRisk.hasPhotographerSignature
+    ? "signed contract record"
+    : deletionRisk.hasSignwellDocument
+      ? "SignWell e-sign document"
+      : null,
+]
+  .filter(Boolean)
+  .join(" and ");
 const signwellConfigured = isSignWellConfigured(env);
 const resendWebhookConfigured = Boolean(env.RESEND_WEBHOOK_SECRET);
 const totalEmailOpens = job.emailLogs.reduce((sum, e) => sum + e.openCount, 0);
@@ -167,6 +188,27 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
   {
     notice && (
       <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+  {
+    error && (
+      <p class="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>
+    )
+  }
+  {
+    job.status === "cancelled" && (
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-3 text-sm text-rose-950">
+        <p>
+          <span class="font-semibold">This job is cancelled.</span> Client signing, payments,
+          gallery sharing, and automated emails are disabled.
+        </p>
+        <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}`}>
+          <input type="hidden" name="action" value="reopen" />
+          <button class="btn btn-secondary !py-1.5 text-xs" type="submit">
+            Reopen as {statusLabel(reopenTargetStatus)}
+          </button>
+        </form>
+      </div>
     )
   }
 
@@ -330,6 +372,8 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
                 {job.photographerSignatureName} · {job.photographerSignedAt.toLocaleString()}
                 {job.signwellDocumentId ? " via SignWell" : ""}
               </p>
+            ) : job.status === "cancelled" ? (
+              <p class="text-[var(--color-ink-muted)]">Disabled (job cancelled)</p>
             ) : canSignwellCounterSign ? (
               <div class="mt-2 grid gap-2">
                 <form method="POST" action={`/api/jobs/${job.id}/signwell/sign`}>
@@ -865,7 +909,18 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
                   <li class="rounded-lg border border-[var(--color-line)] bg-white p-3 text-sm">
                     <div class="flex items-center justify-between gap-2">
                       <span class="font-semibold capitalize">{payment.kind}</span>
-                      <span class:list={["status-pill", payment.status === "completed" ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900"]}>
+                      <span
+                        class:list={[
+                          "status-pill",
+                          payment.status === "completed"
+                            ? "bg-teal-100 text-teal-900"
+                            : payment.status === "refunded"
+                              ? "bg-stone-200 text-stone-700"
+                              : payment.status === "failed"
+                                ? "bg-rose-100 text-rose-900"
+                                : "bg-amber-100 text-amber-900",
+                        ]}
+                      >
                         {payment.status}
                       </span>
                     </div>
@@ -881,14 +936,16 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
                         })}
                       </p>
                     )}
-                    {payment.status !== "completed" && (
-                      <form class="mt-2" method="POST" action={`/api/jobs/${job.id}/mark-paid`}>
-                        <input type="hidden" name="paymentId" value={payment.id} />
-                        <button class="btn btn-secondary" type="submit">
-                          Mark paid
-                        </button>
-                      </form>
-                    )}
+                    {payment.status !== "completed" &&
+                      payment.status !== "refunded" &&
+                      job.status !== "cancelled" && (
+                        <form class="mt-2" method="POST" action={`/api/jobs/${job.id}/mark-paid`}>
+                          <input type="hidden" name="paymentId" value={payment.id} />
+                          <button class="btn btn-secondary" type="submit">
+                            Mark paid
+                          </button>
+                        </form>
+                      )}
                   </li>
                 ))
               }
@@ -1039,6 +1096,227 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
           )
         }
       </section>
+
+      <section id="manage-job" class="panel space-y-4">
+        <div>
+          <h2 class="text-lg font-semibold">Close or delete job</h2>
+          <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+            Close real jobs to preserve payment and contract records. Delete is best for test jobs
+            or duplicates.
+          </p>
+        </div>
+
+        {
+          error && errorCode === "job_invalid_action" && (
+            <p role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              {error}
+            </p>
+          )
+        }
+
+        <div class="space-y-2.5 text-sm">
+          {
+            !isClosed && (
+              <div class="flex flex-wrap gap-2">
+                <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}`}>
+                  <input type="hidden" name="action" value="complete" />
+                  <button class="btn btn-secondary !py-1.5 text-sm" type="submit">
+                    Mark completed
+                  </button>
+                </form>
+                <form
+                  method="POST"
+                  action={`/api/jobs/${encodeURIComponent(job.id)}`}
+                  data-confirm={`Cancel "${job.title}"? This stops automations and disables signing, payments, and gallery sharing on the client portal, while keeping your records.`}
+                >
+                  <input type="hidden" name="action" value="cancel" />
+                  <button
+                    class="btn btn-secondary !py-1.5 text-sm text-rose-800 hover:border-rose-300"
+                    type="submit"
+                  >
+                    Cancel job
+                  </button>
+                </form>
+              </div>
+            )
+          }
+
+          {
+            job.status === "completed" && (
+              <div class="flex flex-wrap gap-2">
+                <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}`}>
+                  <input type="hidden" name="action" value="reopen" />
+                  <button class="btn btn-secondary !py-1.5 text-sm" type="submit">
+                    Reopen as {statusLabel(reopenTargetStatus)}
+                  </button>
+                </form>
+                <form
+                  method="POST"
+                  action={`/api/jobs/${encodeURIComponent(job.id)}`}
+                  data-confirm={`Cancel "${job.title}"? This disables the client portal and gallery sharing while preserving your records.`}
+                >
+                  <input type="hidden" name="action" value="cancel" />
+                  <button
+                    class="btn btn-secondary !py-1.5 text-sm text-rose-800 hover:border-rose-300"
+                    type="submit"
+                  >
+                    Cancel job
+                  </button>
+                </form>
+              </div>
+            )
+          }
+
+          {
+            job.status === "cancelled" && (
+              <div class="flex flex-wrap gap-2">
+                <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}`}>
+                  <input type="hidden" name="action" value="reopen" />
+                  <button class="btn btn-secondary !py-1.5 text-sm" type="submit">
+                    Reopen as {statusLabel(reopenTargetStatus)}
+                  </button>
+                </form>
+              </div>
+            )
+          }
+
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            {job.status === "completed"
+              ? "Completed jobs keep their client portal and gallery accessible and move the client to Past client."
+              : job.status === "cancelled"
+                ? "Cancelled jobs are hidden from Today, Calendar, and expected income, with all automations stopped."
+                : "Marking completed keeps the gallery & portal accessible. Cancelling locks the portal, stops automations, and removes expected income."}
+          </p>
+        </div>
+
+        <details
+          id="delete-job"
+          class="border-t border-[var(--color-line)] pt-3"
+          open={errorCode === "job_delete_confirm_required"}
+        >
+          <summary class="cursor-pointer text-xs font-semibold text-rose-800 hover:underline">
+            Permanently delete this job…
+          </summary>
+
+          <div class="mt-3 space-y-3 text-xs">
+            {
+              error && errorCode === "job_delete_confirm_required" && (
+                <p role="alert" class="rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
+                  {error}
+                </p>
+              )
+            }
+            {
+              deletionRisk.requiresStrongConfirmation ? (
+                <>
+                  <div class="rounded-lg border border-rose-300 bg-rose-50 p-3 text-rose-950 space-y-2">
+                    <p class="font-semibold">
+                      Warning: this job has real client records attached
+                    </p>
+                    <ul class="list-disc space-y-1 pl-4 text-rose-900">
+                      {deletionRisk.hasCompletedPayments && (
+                        <li>
+                          <strong>
+                            {formatCents(deletionRisk.paidCents)} in completed payments
+                          </strong>{" "}
+                          ({deletionRisk.completedPaymentCount}{" "}
+                          {deletionRisk.completedPaymentCount === 1 ? "payment" : "payments"}) —
+                          deleting removes this payment history from Reports and does{" "}
+                          <strong>not</strong> refund the client in PayPal.
+                        </li>
+                      )}
+                      {deletionRisk.hasSignedContract && (
+                        <li>
+                          <strong>Signed contract / e-sign record on file</strong> (
+                          {[
+                            deletionRisk.hasClientSignature ? "client signed" : null,
+                            deletionRisk.hasPhotographerSignature ? "counter-signed" : null,
+                            deletionRisk.hasSignwellDocument ? "SignWell document" : null,
+                          ]
+                            .filter(Boolean)
+                            .join(", ")}
+                          ) — deleting permanently removes the contract record and does{" "}
+                          <strong>not</strong> void any SignWell document.
+                        </li>
+                      )}
+                    </ul>
+                    <p class="text-rose-900">
+                      For real jobs, use <strong>Cancel job</strong> above instead so you keep
+                      your accounting and contract history.
+                    </p>
+                  </div>
+
+                  <form
+                    id="strongDeleteJobForm"
+                    method="POST"
+                    action={`/api/jobs/${encodeURIComponent(job.id)}`}
+                    class="space-y-2.5"
+                    data-confirm={`FINAL WARNING: Permanently delete "${job.title}" along with its ${deleteConfirmSummary}? This cannot be undone.`}
+                  >
+                    <input type="hidden" name="action" value="delete" />
+                    <label class="flex cursor-pointer items-start gap-2 text-rose-950">
+                      <input
+                        type="checkbox"
+                        name="acknowledgeRisk"
+                        required
+                        data-delete-ack
+                        class="mt-0.5 h-4 w-4 accent-rose-700"
+                      />
+                      <span>
+                        I understand this permanently erases this job and its payment/contract
+                        records and cannot be undone.
+                      </span>
+                    </label>
+                    <div class="field">
+                      <label for="confirmDeleteText" class="!text-xs text-rose-950">
+                        Type <code>DELETE</code> to confirm
+                      </label>
+                      <input
+                        id="confirmDeleteText"
+                        name="confirmText"
+                        type="text"
+                        required
+                        autocomplete="off"
+                        placeholder="DELETE"
+                        data-delete-input
+                        class="!py-1.5 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      data-delete-submit
+                      class="btn w-full border border-rose-300 bg-rose-700 !py-1.5 text-sm text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Permanently delete job
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <>
+                  <p class="text-[var(--color-ink-muted)]">
+                    Permanently deletes this job along with any pending payments, activity logs,
+                    and call invites. The client contact record, sent email logs, and any already
+                    scheduled calls/bookings are kept.
+                  </p>
+                  <form
+                    method="POST"
+                    action={`/api/jobs/${encodeURIComponent(job.id)}`}
+                    data-confirm={`Permanently delete "${job.title}"? This cannot be undone.`}
+                  >
+                    <input type="hidden" name="action" value="delete" />
+                    <button
+                      class="btn btn-secondary !py-1.5 text-sm text-rose-800 hover:border-rose-300"
+                      type="submit"
+                    >
+                      Delete job
+                    </button>
+                  </form>
+                </>
+              )
+            }
+          </div>
+        </details>
+      </section>
     </aside>
   </div>
 </AppLayout>
@@ -1095,16 +1373,33 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
       }
     });
 
-    gallerySection
-      .querySelectorAll<HTMLFormElement>("form[data-confirm]")
-      .forEach((form) => {
-        form.addEventListener("submit", (event) => {
-          const msg = form.dataset.confirm || "Are you sure?";
-          if (!window.confirm(msg)) {
-            event.preventDefault();
-          }
-        });
+  }
+
+  document
+    .querySelectorAll<HTMLFormElement>("form[data-confirm]")
+    .forEach((form) => {
+      form.addEventListener("submit", (event) => {
+        const msg = form.dataset.confirm || "Are you sure?";
+        if (!window.confirm(msg)) {
+          event.preventDefault();
+        }
       });
+    });
+
+  // Strong confirmation gate for deleting paid or signed jobs
+  const strongDeleteForm = document.getElementById("strongDeleteJobForm");
+  if (strongDeleteForm) {
+    const ack = strongDeleteForm.querySelector<HTMLInputElement>("[data-delete-ack]");
+    const input = strongDeleteForm.querySelector<HTMLInputElement>("[data-delete-input]");
+    const submitBtn = strongDeleteForm.querySelector<HTMLButtonElement>("[data-delete-submit]");
+    const syncDeleteReady = () => {
+      if (!ack || !input || !submitBtn) return;
+      const ready = ack.checked && input.value.trim().toUpperCase() === "DELETE";
+      submitBtn.disabled = !ready;
+    };
+    ack?.addEventListener("change", syncDeleteReady);
+    input?.addEventListener("input", syncDeleteReady);
+    syncDeleteReady();
   }
 
   // Cap proposed call time checkboxes at 3 slots

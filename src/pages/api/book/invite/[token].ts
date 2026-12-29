@@ -46,6 +46,10 @@ export const POST: APIRoute = async (context) => {
     return context.redirect(basePath);
   }
 
+  if (invite.job?.status === "cancelled") {
+    return context.redirect(`${basePath}?notice=job_cancelled`);
+  }
+
   if (invite.expiresAt && invite.expiresAt.getTime() < Date.now()) {
     return context.redirect(`${basePath}?notice=booking_slot_unavailable`);
   }

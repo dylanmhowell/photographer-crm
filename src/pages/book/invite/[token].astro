@@ -53,7 +53,9 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const preselectedSlotId = Astro.url.searchParams.get("slot")?.trim() || "";
 
 const now = Date.now();
-const isExpired = Boolean(invite.expiresAt && invite.expiresAt.getTime() < now);
+const isJobCancelled = invite.job?.status === "cancelled";
+const isExpired =
+  isJobCancelled || Boolean(invite.expiresAt && invite.expiresAt.getTime() < now);
 
 let slotStatuses: {
   id: string;

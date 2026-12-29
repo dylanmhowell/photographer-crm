@@ -2,7 +2,13 @@
 import { desc, eq } from "drizzle-orm";
 import AppLayout from "../../../layouts/AppLayout.astro";
 import { jobs } from "../../../db/schema";
+import {
+  filterJobsByTab,
+  isActiveJobStatus,
+  type JobListTab,
+} from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
+import { resolveNotice } from "../../../lib/notices";
 import { describeSchedule } from "../../../lib/payments-schedule";
 import {
   isAwaitingProposalSelection,
@@ -16,6 +22,7 @@ const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { db, workspace } = auth;
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const allJobs = await db.query.jobs.findMany({
   where: eq(jobs.workspaceId, workspace.id),
   columns: {
@@ -47,6 +54,29 @@ const allJobs = await db.query.jobs.findMany({
   },
   orderBy: [desc(jobs.eventDate)],
 });
+
+const activeCount = allJobs.filter((j) => isActiveJobStatus(j.status)).length;
+const completedCount = allJobs.filter((j) => j.status === "completed").length;
+const cancelledCount = allJobs.filter((j) => j.status === "cancelled").length;
+
+const tabs: { key: JobListTab; label: string; count: number }[] = [
+  { key: "active", label: "Active", count: activeCount },
+  { key: "completed", label: "Completed", count: completedCount },
+  { key: "cancelled", label: "Cancelled", count: cancelledCount },
+  { key: "all", label: "All", count: allJobs.length },
+];
+
+const requestedTab = Astro.url.searchParams.get("tab");
+const defaultTab: JobListTab = activeCount > 0 ? "active" : "all";
+const activeTab: JobListTab =
+  requestedTab === "active" ||
+  requestedTab === "completed" ||
+  requestedTab === "cancelled" ||
+  requestedTab === "all"
+    ? requestedTab
+    : defaultTab;
+
+const visibleJobs = filterJobsByTab(allJobs, activeTab);
 ---
 
 <AppLayout title="Jobs" workspaceName={workspace.businessName ?? workspace.name}>
@@ -58,6 +88,28 @@ const allJobs = await db.query.jobs.findMany({
     <a class="btn btn-primary" href="/app/jobs/new">New job</a>
   </div>
 
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+
+  {
+    allJobs.length > 0 && (
+      <nav class="segmented mb-5" aria-label="Filter jobs by status">
+        {tabs.map((tab) => (
+          <a
+            href={tab.key === defaultTab ? "/app/jobs" : `/app/jobs?tab=${tab.key}`}
+            aria-current={activeTab === tab.key ? "page" : undefined}
+          >
+            {tab.label}
+            <span class="count">{tab.count}</span>
+          </a>
+        ))}
+      </nav>
+    )
+  }
+
   <div class="panel">
     {
       allJobs.length === 0 ? (
@@ -67,6 +119,13 @@ const allJobs = await db.query.jobs.findMany({
             Create your first one
           </a>{" "}
           from a package.
+        </p>
+      ) : visibleJobs.length === 0 ? (
+        <p class="text-[var(--color-ink-muted)]">
+          No {activeTab} jobs.{" "}
+          <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/app/jobs?tab=all">
+            View all jobs
+          </a>
         </p>
       ) : (
         <table class="data-table">
@@ -81,7 +140,7 @@ const allJobs = await db.query.jobs.findMany({
             </tr>
           </thead>
           <tbody>
-            {allJobs.map((job) => {
+            {visibleJobs.map((job) => {
               const emailOpens = job.emailLogs.reduce((sum, e) => sum + e.openCount, 0);
               const emailClicks = job.emailLogs.reduce((sum, e) => sum + e.clickCount, 0);
               return (
