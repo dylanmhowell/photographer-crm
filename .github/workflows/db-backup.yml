@@ -12,10 +12,24 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    # Skip cleanly in forks until repository backup secrets are configured.
-    if: ${{ secrets.BACKUP_DATABASE_URL != '' && secrets.BACKUP_ENCRYPTION_KEY != '' && secrets.BACKUP_S3_BUCKET != '' }}
     steps:
+      # Job-level `if` cannot read secrets, so check them here and skip in forks.
+      - name: Check backup secrets
+        id: config
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+        run: |
+          if [ -n "$BACKUP_DATABASE_URL" ] && [ -n "$BACKUP_ENCRYPTION_KEY" ] && [ -n "$BACKUP_S3_BUCKET" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Backup secrets are not set; skipping."
+          fi
+
       - name: Install PostgreSQL 18 client
+        if: steps.config.outputs.configured == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-common ca-certificates curl
@@ -23,6 +37,7 @@ jobs:
           sudo apt-get install -y postgresql-client-18 awscli
 
       - name: Dump, compress, and encrypt database
+        if: steps.config.outputs.configured == 'true'
         env:
           DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
@@ -39,6 +54,7 @@ jobs:
           ls -lh "$FILE"
 
       - name: Upload encrypted backup to S3 / Cloudflare R2
+        if: steps.config.outputs.configured == 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
