@@ -1,0 +1,69 @@
+name: CI
+
+# No path filters: a required check that never runs would block merging.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    # Branch rulesets reference required checks by this name.
+    name: CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        id: install
+        run: npm ci --no-audit --no-fund
+
+      # Later steps still run after a failure so one run reports every problem.
+      - name: Run tests
+        run: npm test
+
+      - name: Type check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run check
+
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
+      - name: Check migrations match schema
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/drizzle.log"
+          npm run db:generate < /dev/null 2>&1 | tee "$LOG"
+
+          CHANGES="$(git status --porcelain -- drizzle)"
+          if [ -n "$CHANGES" ]; then
+            echo "$CHANGES"
+            echo "::error::drizzle/ is out of sync with src/db/schema.ts. Run 'npm run db:generate' and commit the result."
+            exit 1
+          fi
+
+          # drizzle-kit exits 0 on errors and on unanswered rename prompts.
+          if ! grep -q "No schema changes, nothing to migrate" "$LOG"; then
+            echo "::error::drizzle-kit could not confirm that drizzle/ matches src/db/schema.ts. Run 'npm run db:generate' locally."
+            exit 1
+          fi
