@@ -1,12 +1,12 @@
 /**
  * Zero-dependency ISO/IEC 18004 QR code encoder (Byte mode, Error Correction Level M,
- * Versions 1–10) rendered directly to an inline SVG string on the server.
+ * Versions 1–15) rendered directly to an inline SVG string on the server.
  *
  * Used for TOTP authenticator setup so MFA secrets never leave the server to any
  * third-party QR image service.
  */
 
-// Version 1..10 specs for Error Correction Level M:
+// Version 1..15 specs for Error Correction Level M:
 // [totalCodewords, ecCodewordsPerBlock, group1Blocks, group1DataCodewords, group2Blocks, group2DataCodewords, alignmentCenters]
 type VersionSpec = {
   version: number;
@@ -28,6 +28,11 @@ const VERSION_SPECS_M: VersionSpec[] = [
   { version: 8, size: 49, dataCapacityBytes: 152, ecPerBlock: 22, blocks: [{ count: 2, dataCw: 38 }, { count: 2, dataCw: 39 }], alignment: [6, 24, 42] },
   { version: 9, size: 53, dataCapacityBytes: 180, ecPerBlock: 22, blocks: [{ count: 3, dataCw: 36 }, { count: 2, dataCw: 37 }], alignment: [6, 26, 46] },
   { version: 10, size: 57, dataCapacityBytes: 213, ecPerBlock: 26, blocks: [{ count: 4, dataCw: 43 }, { count: 1, dataCw: 44 }], alignment: [6, 28, 50] },
+  { version: 11, size: 61, dataCapacityBytes: 251, ecPerBlock: 30, blocks: [{ count: 1, dataCw: 50 }, { count: 4, dataCw: 51 }], alignment: [6, 30, 54] },
+  { version: 12, size: 65, dataCapacityBytes: 287, ecPerBlock: 22, blocks: [{ count: 6, dataCw: 36 }, { count: 2, dataCw: 37 }], alignment: [6, 32, 58] },
+  { version: 13, size: 69, dataCapacityBytes: 331, ecPerBlock: 22, blocks: [{ count: 8, dataCw: 37 }, { count: 1, dataCw: 38 }], alignment: [6, 34, 62] },
+  { version: 14, size: 73, dataCapacityBytes: 362, ecPerBlock: 24, blocks: [{ count: 4, dataCw: 40 }, { count: 5, dataCw: 41 }], alignment: [6, 26, 46, 66] },
+  { version: 15, size: 77, dataCapacityBytes: 412, ecPerBlock: 24, blocks: [{ count: 5, dataCw: 41 }, { count: 5, dataCw: 42 }], alignment: [6, 26, 48, 70] },
 ];
 
 // GF(256) with primitive polynomial 0x11d (x^8 + x^4 + x^3 + x^2 + 1)
@@ -226,11 +231,17 @@ function buildMatrix(spec: VersionSpec, codewords: Uint8Array): boolean[][] {
     setFn(i, 6, i % 2 === 0);
   }
 
-  // Alignment patterns
+  // Alignment patterns. Only the three that overlap finder patterns are omitted;
+  // those centered on the timing patterns (versions 7+) must still be drawn.
   const centers = spec.alignment;
+  const first = centers[0];
+  const last = centers[centers.length - 1];
   for (const rCenter of centers) {
     for (const cCenter of centers) {
-      if (isFunction[rCenter]![cCenter]) continue;
+      const overlapsFinder =
+        (rCenter === first && (cCenter === first || cCenter === last)) ||
+        (rCenter === last && cCenter === first);
+      if (overlapsFinder) continue;
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const dist = Math.max(Math.abs(dr), Math.abs(dc));
@@ -383,7 +394,7 @@ export function generateQrMatrix(text: string): boolean[][] {
   const bytes = new TextEncoder().encode(text);
   const spec = VERSION_SPECS_M.find((s) => bytes.length <= s.dataCapacityBytes);
   if (!spec) {
-    throw new Error(`QR payload too long (${bytes.length} bytes; max 213)`);
+    throw new Error(`QR payload too long (${bytes.length} bytes; max 412)`);
   }
   const dataCw = encodeDataCodewords(bytes, spec);
   const interleaved = interleaveBlocks(dataCw, spec);
