@@ -17,7 +17,9 @@ Simple CRM ships with strict security headers, CSRF checks, SSRF protections, fa
    - Keep `ALLOW_SIGNUP=false` (default) and disable public sign-up and `localhost` origins in Neon Auth once your studio owner account is created.
    - Enable session revocation on password reset in Neon Auth settings.
 3. **Separate runtime & migration database roles (and isolate demos):**
-   - Run `scripts/create-app-db-role.sql` to grant a restricted `crm_app` role (`SELECT, INSERT, UPDATE, DELETE` only) and use it for the Worker's `DATABASE_URL`. Keep `neondb_owner` solely for `npm run db:push`.
+   - Create a restricted `crm_app` role (`SELECT, INSERT, UPDATE, DELETE` on `public` only) with Neon CLI 8.18+ and `neon roles create --name crm_app --access read_write`, verify it with `scripts/create-app-db-role.sql`, and use it for the Worker's `DATABASE_URL`. Keep `neondb_owner` solely for `npm run db:push`.
+   - Roles created in the Neon Console, API, or MCP, by an older CLI, or without `--access read_write` belong to `neon_superuser` and can read and write every schema. If you created `crm_app` that way, recreate it using the steps in `scripts/create-app-db-role.sql`.
+   - Upload Worker secrets with `npm run secrets:push` so the owner credential `DATABASE_URL_UNPOOLED` stays local. If an earlier upload put it on the Worker, remove it with `npx wrangler secret delete DATABASE_URL_UNPOOLED --name <CF_WORKER_NAME>`.
    - If you run a public demo, host it in a **separate Neon project** so demo credentials never share a project or owner password with production.
    - Never set `DEMO_EMAIL` / `DEMO_PASSWORD` on your live studio Worker.
 4. **Use a dedicated encryption key:**

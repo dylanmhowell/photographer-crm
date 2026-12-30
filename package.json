@@ -16,6 +16,8 @@
     "preview": "astro preview",
     "deploy": "astro build && cf deploy --prebuilt",
     "deploy:demo": "astro build --mode demo && cf deploy --prebuilt",
+    "secrets:push": "node scripts/push-secrets.mjs",
+    "secrets:push:demo": "node scripts/push-secrets.mjs --demo",
     "astro": "astro",
     "generate-types": "cf workers types",
     "db:generate": "drizzle-kit generate",
