@@ -2,7 +2,10 @@
 import PublicLayout from "../layouts/PublicLayout.astro";
 import { isDemoLoginEnabled } from "../lib/env";
 import { resolveError } from "../lib/notices";
+import { getAppBrand } from "../lib/request";
 import { isSignupOpen } from "../lib/workspace";
+
+const appBrand = await getAppBrand();
 
 let configError = false;
 let signupOpen = false;
@@ -24,9 +27,18 @@ try {
 const error = resolveError(Astro.url.searchParams.get("error"));
 ---
 
-<PublicLayout title="Sign in · Simple CRM">
+<PublicLayout title={`Sign in · ${appBrand.name}`}>
   <div class="panel">
-    <p class="font-display text-3xl font-semibold tracking-tight">Simple CRM</p>
+    {
+      appBrand.logoUrl && (
+        <img
+          src={appBrand.logoUrl}
+          alt=""
+          class="mb-3 h-12 w-auto max-w-[12rem] object-contain"
+        />
+      )
+    }
+    <p class="font-display text-3xl font-semibold tracking-tight">{appBrand.name}</p>
     <p class="mt-2 text-[var(--color-ink-muted)]">
       Sign in to manage weddings, portraits, contracts, and payments.
     </p>

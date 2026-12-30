@@ -1,11 +1,14 @@
 ---
 import "../styles/global.css";
+import AppFavicon from "../components/AppFavicon.astro";
+import { getAppBrand } from "../lib/request";
 
 type Props = {
   title?: string;
 };
 
-const { title = "Simple CRM" } = Astro.props;
+const appBrand = await getAppBrand();
+const { title = appBrand.name } = Astro.props;
 ---
 
 <!doctype html>
@@ -13,7 +16,7 @@ const { title = "Simple CRM" } = Astro.props;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <AppFavicon brand={appBrand} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -4,7 +4,7 @@ import { createDb, getDatabaseUrl } from "../db";
 import { workspaces } from "../db/schema";
 import { getNeonSessionUser } from "./auth";
 import { seedDemoWorkspaceData } from "./demo";
-import { isDemoUserEmail, readEnv, type AppEnv } from "./env";
+import { isDemoUserEmail, readAppBrand, readEnv, type AppEnv } from "./env";
 import { ensureWorkspaceForUser } from "./workspace";
 
 type Ctx = APIContext | AstroGlobal;
@@ -24,6 +24,10 @@ function runtimeEnv(): Promise<Partial<AppEnv>> {
       .catch(() => ({}));
   }
   return cfEnvPromise;
+}
+
+export async function getAppBrand() {
+  return readAppBrand(await runtimeEnv());
 }
 
 export async function getAppContext(_ctx: Ctx) {
