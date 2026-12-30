@@ -1,8 +1,10 @@
 ---
 import PublicLayout from "../layouts/PublicLayout.astro";
 import { resolveError } from "../lib/notices";
-import { requirePhotographer } from "../lib/request";
+import { getAppBrand, requirePhotographer } from "../lib/request";
 import { isSignupOpen } from "../lib/workspace";
+
+const appBrand = await getAppBrand();
 
 const { user, workspace, db, env } = await requirePhotographer(Astro);
 if (user && workspace) return Astro.redirect("/app");
@@ -14,8 +16,17 @@ if (!(await isSignupOpen(db, env))) {
 const error = resolveError(Astro.url.searchParams.get("error"));
 ---
 
-<PublicLayout title="Create account · Simple CRM">
+<PublicLayout title={`Create account · ${appBrand.name}`}>
   <div class="panel">
+    {
+      appBrand.logoUrl && (
+        <img
+          src={appBrand.logoUrl}
+          alt=""
+          class="mb-3 h-12 w-auto max-w-[12rem] object-contain"
+        />
+      )
+    }
     <p class="font-display text-3xl font-semibold tracking-tight">Create your studio</p>
     <p class="mt-2 text-[var(--color-ink-muted)]">
       One account covers weddings and portrait sessions with package-based payment schedules.

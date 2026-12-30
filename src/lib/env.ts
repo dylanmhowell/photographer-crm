@@ -1,4 +1,6 @@
-export type AppEnv = {
+import { resolveAppBrand, type AppBrandEnv, type ResolvedAppBrand } from "./app-brand";
+
+export type AppEnv = AppBrandEnv & {
   DATABASE_URL: string;
   NEON_AUTH_BASE_URL: string;
   NEON_AUTH_COOKIE_SECRET: string;
@@ -79,14 +81,26 @@ function processEnv(): Record<string, string | undefined> {
   }
 }
 
-export function readEnv(
+function mergeEnvSources(
   runtimeEnv?: Partial<AppEnv> | Record<string, string | undefined>,
-): AppEnv {
-  const merged = {
+): Record<string, string | undefined> {
+  return {
     ...(import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env,
     ...processEnv(),
     ...runtimeEnv,
   } as Record<string, string | undefined>;
+}
+
+export function readAppBrand(
+  runtimeEnv?: Partial<AppEnv> | Record<string, string | undefined>,
+): ResolvedAppBrand {
+  return resolveAppBrand(mergeEnvSources(runtimeEnv));
+}
+
+export function readEnv(
+  runtimeEnv?: Partial<AppEnv> | Record<string, string | undefined>,
+): AppEnv {
+  const merged = mergeEnvSources(runtimeEnv);
 
   const databaseUrl = merged.DATABASE_URL;
   const authBaseUrl = merged.NEON_AUTH_BASE_URL;
@@ -123,6 +137,11 @@ export function readEnv(
     GOOGLE_CLIENT_ID: merged.GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET: merged.GOOGLE_CLIENT_SECRET,
     ALLOW_SIGNUP: merged.ALLOW_SIGNUP,
+    APP_NAME: merged.APP_NAME,
+    APP_LOGO_URL: merged.APP_LOGO_URL,
+    APP_FAVICON_URL: merged.APP_FAVICON_URL,
+    APP_FAVICON_ICO_URL: merged.APP_FAVICON_ICO_URL,
+    APP_APPLE_TOUCH_ICON_URL: merged.APP_APPLE_TOUCH_ICON_URL,
     DEMO_LOGIN_ENABLED: merged.DEMO_LOGIN_ENABLED,
     DEMO_EMAIL: merged.DEMO_EMAIL,
     DEMO_PASSWORD: merged.DEMO_PASSWORD,

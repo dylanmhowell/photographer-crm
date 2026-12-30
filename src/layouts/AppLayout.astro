@@ -1,13 +1,21 @@
 ---
 import "../styles/global.css";
+import AppFavicon from "../components/AppFavicon.astro";
 import Icon, { type IconName } from "../components/Icon.astro";
+import { getAppBrand } from "../lib/request";
 
 type Props = {
   title?: string;
   workspaceName?: string;
 };
 
-const { title = "Simple CRM", workspaceName } = Astro.props;
+const appBrand = await getAppBrand();
+const { title = appBrand.name, workspaceName } = Astro.props;
+const brandLabel = workspaceName?.trim() || appBrand.name;
+const showWorkspaceSubtitle =
+  Boolean(workspaceName?.trim()) &&
+  workspaceName!.trim().toLowerCase() !== appBrand.name.trim().toLowerCase();
+const pageTitle = title === appBrand.name ? appBrand.name : `${title} · ${appBrand.name}`;
 const path = Astro.url.pathname;
 const isDemoSession = Boolean(
   (Astro.locals as { isDemoSession?: boolean }).isDemoSession,
@@ -48,7 +56,7 @@ const moreActive = moreLinks.some((link) => isActive(link.href));
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f7f4ef" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <AppFavicon brand={appBrand} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -56,19 +64,36 @@ const moreActive = moreLinks.some((link) => isActive(link.href));
       rel="stylesheet"
     />
     <slot name="head" />
-    <title>{title} · Simple CRM</title>
+    <title>{pageTitle}</title>
   </head>
   <body class="app-body">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-12 lg:px-8">
       <aside class="hidden lg:block">
         <div class="sticky top-0 flex h-screen flex-col py-7">
           <a href="/app" class="block px-3">
-            <span class="font-display text-xl font-semibold tracking-tight">Simple CRM</span>
             {
-              workspaceName && (
-                <span class="mt-0.5 block truncate text-sm text-[var(--color-ink-muted)]">
-                  {workspaceName}
-                </span>
+              appBrand.logoUrl ? (
+                <>
+                  <img
+                    src={appBrand.logoUrl}
+                    alt=""
+                    class="h-11 w-auto max-w-[10rem] object-contain"
+                  />
+                  <span class="mt-2 block truncate font-display text-lg font-semibold tracking-tight">
+                    {brandLabel}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span class="font-display text-xl font-semibold tracking-tight">
+                    {appBrand.name}
+                  </span>
+                  {showWorkspaceSubtitle && (
+                    <span class="mt-0.5 block truncate text-sm text-[var(--color-ink-muted)]">
+                      {workspaceName}
+                    </span>
+                  )}
+                </>
               )
             }
           </a>
@@ -122,16 +147,31 @@ const moreActive = moreLinks.some((link) => isActive(link.href));
 
       <div class="min-w-0">
         <header class="flex items-center justify-between gap-3 pb-2 pt-4 lg:hidden">
-          <a href="/app" class="min-w-0">
-            <span class="font-display text-lg font-semibold tracking-tight">Simple CRM</span>
-            {
-              workspaceName && (
-                <span class="block truncate text-xs text-[var(--color-ink-muted)]">
-                  {workspaceName}
+          {
+            appBrand.logoUrl ? (
+              <a href="/app" class="flex min-w-0 items-center gap-2.5">
+                <img
+                  src={appBrand.logoUrl}
+                  alt=""
+                  class="h-9 w-auto max-w-[8rem] shrink-0 object-contain"
+                />
+                <span class="truncate font-display text-lg font-semibold tracking-tight">
+                  {brandLabel}
                 </span>
-              )
-            }
-          </a>
+              </a>
+            ) : (
+              <a href="/app" class="min-w-0">
+                <span class="font-display text-lg font-semibold tracking-tight">
+                  {appBrand.name}
+                </span>
+                {showWorkspaceSubtitle && (
+                  <span class="block truncate text-xs text-[var(--color-ink-muted)]">
+                    {workspaceName}
+                  </span>
+                )}
+              </a>
+            )
+          }
         </header>
 
         {
