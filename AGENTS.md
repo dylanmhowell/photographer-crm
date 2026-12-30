@@ -21,7 +21,7 @@ If `.env.local` is not configured yet:
 
 1. Run `neon init -y --services postgres,auth` and `neon deploy` to provision Postgres + Neon Auth and pull connection strings into `.env.local`.
 2. Add `CF_WORKER_NAME`, optional `CF_DOMAIN`, generated `NEON_AUTH_COOKIE_SECRET` and `CRON_SECRET`, and `APP_URL` / `PUBLIC_APP_URL` to `.env.local` (see `.env.example`).
-3. Push the schema (`npm run db:push`), deploy (`npm run deploy`), upload secrets (`npx wrangler secret bulk .env.local --name <CF_WORKER_NAME>`), and trust the deployed URL in Neon Auth (`neon neon-auth domain add <APP_URL>`).
+3. Push the schema (`npm run db:push`), deploy (`npm run deploy`), upload secrets (`npm run secrets:push`, which keeps the owner credential `DATABASE_URL_UNPOOLED` off the Worker), and trust the deployed URL in Neon Auth (`neon neon-auth domain add <APP_URL>`).
 
 ### Deploying after merging a PR into `main`
 
