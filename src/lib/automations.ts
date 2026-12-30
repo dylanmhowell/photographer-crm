@@ -124,6 +124,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
                   jobId: job.id,
                   kind: "questionnaire",
                   to: job.client.email,
+                  replyTo: job.workspace.contactEmail,
                   subject,
                   html: renderBrandedTemplateEmail({
                     brand,
@@ -217,6 +218,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
                   jobId: job.id,
                   kind: "final_payment_reminder",
                   to: job.client.email,
+                  replyTo: job.workspace.contactEmail,
                   subject,
                   html: renderBrandedTemplateEmail({
                     brand,
@@ -330,6 +332,7 @@ export async function runDailyAutomations(db: Db, env: AppEnv) {
               jobId: job.id,
               kind: rawKind,
               to: job.client.email,
+              replyTo: job.workspace.contactEmail,
               subject,
               html: renderBrandedTemplateEmail({
                 brand,

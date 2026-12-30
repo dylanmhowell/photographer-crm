@@ -7,6 +7,8 @@ export type AppEnv = {
   /** Signing secret from Resend Webhooks (whsec_...) for /api/webhooks/resend */
   RESEND_WEBHOOK_SECRET?: string;
   EMAIL_FROM?: string;
+  /** Optional fallback Reply-To address when a workspace Contact email isn't set */
+  EMAIL_REPLY_TO?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
   /** E.164 sender, e.g. +15551234567 */
@@ -106,6 +108,7 @@ export function readEnv(
     RESEND_API_KEY: merged.RESEND_API_KEY,
     RESEND_WEBHOOK_SECRET: merged.RESEND_WEBHOOK_SECRET,
     EMAIL_FROM: merged.EMAIL_FROM ?? "Simple CRM <onboarding@resend.dev>",
+    EMAIL_REPLY_TO: merged.EMAIL_REPLY_TO,
     TWILIO_ACCOUNT_SID: merged.TWILIO_ACCOUNT_SID,
     TWILIO_AUTH_TOKEN: merged.TWILIO_AUTH_TOKEN,
     TWILIO_FROM_NUMBER: merged.TWILIO_FROM_NUMBER,

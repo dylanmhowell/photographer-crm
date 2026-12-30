@@ -182,7 +182,7 @@ The client portal shows **Sign with SignWell**; after the client signs, the job 
 
 ## Email & SMS
 
-- **Resend** — set `RESEND_API_KEY` for proposal emails (**Email proposal** on any job page) plus questionnaire, final-payment, and gallery-delivery emails.
+- **Resend** — set `RESEND_API_KEY` (and `EMAIL_FROM`, e.g. `Your Studio <booking@mail.yourdomain.com>`) for proposal emails (**Email proposal** on any job page) plus questionnaire, final-payment, and gallery-delivery emails. Client emails automatically set `reply_to` to your studio's **Contact email** from Settings (or `EMAIL_REPLY_TO` as a fallback), and studio notifications set `reply_to` to the client's email.
   - **Open & click tracking (optional):** In Resend → **Domains** → enable **Open Tracking** and **Click Tracking** on your verified domain, then add a webhook under **Webhooks** pointing at `https://YOUR_APP_URL/api/webhooks/resend` (subscribe to `email.delivered`, `email.opened`, `email.clicked`, `email.bounced`) and copy its signing secret (`whsec_...`) into `RESEND_WEBHOOK_SECRET`.
 - **Proposal tracking** — client visits and interactions on `/c/<token>` (page views, scrolling to the contract, clicking SignWell / PayPal / typed-name fallback, signing, paying, and submitting questionnaires) are tracked automatically and shown under **Proposal activity** on each job page. Studio owner previews and link-preview bots are excluded.
 - **Twilio** — set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (E.164). When configured, automations and gallery delivery also text clients who have a phone on the job. Without Twilio, SMS is skipped (no error).

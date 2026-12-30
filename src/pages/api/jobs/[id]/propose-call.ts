@@ -154,6 +154,7 @@ ${fullBookingLink ? `<p style="margin:14px 0 0;font-size:13px;color:#57534e;">No
       jobId: job.id,
       kind: "call_invite",
       to: job.client.email,
+      replyTo: workspace.contactEmail,
       subject,
       html,
     });

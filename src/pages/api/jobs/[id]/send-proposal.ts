@@ -68,6 +68,7 @@ ${brandedPortalLink(portalUrl, "View your proposal", brand.accentColor)}
       jobId: job.id,
       kind: "proposal",
       to: job.client.email,
+      replyTo: workspace.contactEmail,
       subject,
       html,
     });
