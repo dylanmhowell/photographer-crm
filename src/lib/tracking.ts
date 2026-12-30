@@ -333,6 +333,8 @@ export function emailKindLabel(kind: string): string {
       return "Questionnaire";
     case "final_payment_reminder":
       return "Final payment reminder";
+    case "payment_receipt":
+      return "Payment receipt";
     case "call_invite":
       return "Call time proposal";
     case "booking_confirmation":

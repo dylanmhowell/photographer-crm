@@ -31,6 +31,13 @@ import { isSignWellConfigured } from "../../../lib/signwell";
 import { formatFullDateTimeInTz } from "../../../lib/solar";
 import { statusClass, statusLabel } from "../../../lib/status";
 import {
+  describeTaxRates,
+  formatJobTaxLineLabel,
+  formatTaxRateInput,
+  resolveJobTotals,
+  TAX_EXEMPT_PRESET_ID,
+} from "../../../lib/tax";
+import {
   describeProposalEvent,
   emailKindLabel,
   formatStudioDateTime,
@@ -52,6 +59,24 @@ const portalUrl = new URL(
   env.APP_URL,
 ).toString();
 const previewPortalUrl = `${portalUrl}?preview=1`;
+const invoicePreviewUrl = `/c/${encodeURIComponent(job.clientToken)}/invoice?preview=1`;
+const jobTotals = resolveJobTotals(job);
+const jobTaxLabel = formatJobTaxLineLabel(job);
+const hasCompletedPayments = job.payments.some((p) => p.status === "completed");
+const canEditJobTax = !hasCompletedPayments && job.status !== "cancelled";
+const taxPresets = workspace.taxPresets ?? [];
+const currentTaxMode = job.taxSnapshot?.exempt
+  ? "exempt"
+  : job.taxSnapshot?.presetId &&
+      job.taxSnapshot.presetId !== TAX_EXEMPT_PRESET_ID &&
+      taxPresets.some((p) => p.id === job.taxSnapshot?.presetId)
+    ? `preset:${job.taxSnapshot.presetId}`
+    : job.taxSnapshot &&
+        (job.taxSnapshot.jurisdiction ||
+          job.taxSnapshot.serviceRateMilliPct !== (workspace.defaultServiceTaxRateMilliPct ?? 0) ||
+          job.taxSnapshot.itemRateMilliPct !== (workspace.defaultItemTaxRateMilliPct ?? 0))
+      ? "custom"
+      : "default";
 const portalExpired = isClientPortalExpired(job);
 const portalExpiresLabel = job.clientTokenExpiresAt
   ? job.clientTokenExpiresAt.toLocaleDateString("en-US", {
@@ -246,14 +271,19 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
           <p>{describeSchedule(job.paymentSchedule)}</p>
         </div>
         <div>
-          <p class="font-semibold text-[var(--color-ink-muted)]">Package total</p>
+          <p class="font-semibold text-[var(--color-ink-muted)]">Total</p>
           <p>
             {
               awaitingSelection && job.proposalSnapshot
                 ? `Awaiting selection (${proposalPriceRange(job.proposalSnapshot.options)})`
-                : formatCents(job.packageTotalCents)
+                : formatCents(jobTotals.totalCents)
             }
           </p>
+          {!awaitingSelection && (jobTotals.taxCents > 0 || jobTotals.isExempt || jobTotals.jurisdiction) && (
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              Subtotal {formatCents(jobTotals.subtotalCents)} + {jobTaxLabel} {formatCents(jobTotals.taxCents)}
+            </p>
+          )}
         </div>
         <div>
           <p class="font-semibold text-[var(--color-ink-muted)]">Balance due</p>
@@ -281,11 +311,174 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
                 ))}
               </ul>
             )}
-            <div class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 font-semibold">
-              <span>Total</span>
-              <span>{formatCents(job.packageTotalCents)}</span>
+            <div class="space-y-1 border-t border-[var(--color-line)] pt-2">
+              <div class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                <span>Subtotal</span>
+                <span>{formatCents(jobTotals.subtotalCents)}</span>
+              </div>
+              <div class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                <span>{jobTaxLabel}</span>
+                <span>{formatCents(jobTotals.taxCents)}</span>
+              </div>
+              <div class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-1.5 font-semibold">
+                <span>Total</span>
+                <span>{formatCents(jobTotals.totalCents)}</span>
+              </div>
             </div>
           </div>
+        )
+      }
+
+      {
+        !job.proposalSelection && !awaitingSelection && (jobTotals.taxCents > 0 || jobTotals.isExempt || jobTotals.jurisdiction) && (
+          <div class="rounded-lg border border-[var(--color-line)] bg-white p-4 text-sm space-y-1.5">
+            <div class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+              <span>Subtotal ({job.package?.name ?? "Package"})</span>
+              <span>{formatCents(jobTotals.subtotalCents)}</span>
+            </div>
+            <div class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+              <span>{jobTaxLabel}</span>
+              <span>{formatCents(jobTotals.taxCents)}</span>
+            </div>
+            <div class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-1.5 font-semibold">
+              <span>Total</span>
+              <span>{formatCents(jobTotals.totalCents)}</span>
+            </div>
+          </div>
+        )
+      }
+
+      {
+        canEditJobTax && (
+          <details class="rounded-lg border border-[var(--color-line)] bg-[var(--color-paper)]/50 p-3.5 text-sm">
+            <summary class="cursor-pointer font-semibold text-xs text-[var(--color-ink)]">
+              Adjust sales tax{job.taxSnapshot ? ` · Currently ${describeTaxRates({
+                jurisdiction: job.taxSnapshot.jurisdiction,
+                serviceRateMilliPct: job.taxSnapshot.serviceRateMilliPct,
+                itemRateMilliPct: job.taxSnapshot.itemRateMilliPct,
+                exempt: job.taxSnapshot.exempt,
+              })}` : ""}
+            </summary>
+            <form
+              class="mt-3 grid gap-3"
+              method="POST"
+              action={`/api/jobs/${encodeURIComponent(job.id)}`}
+              data-job-tax-form
+            >
+              <input type="hidden" name="action" value="update_tax" />
+              <div class="field">
+                <label for="jobTaxMode">Tax rule</label>
+                <select id="jobTaxMode" name="taxMode">
+                  <option value="default" selected={currentTaxMode === "default"}>
+                    Use package / studio default
+                  </option>
+                  {
+                    taxPresets.map((preset) => (
+                      <option
+                        value={`preset:${preset.id}`}
+                        selected={currentTaxMode === `preset:${preset.id}`}
+                      >
+                        {describeTaxRates({
+                          jurisdiction: preset.name,
+                          serviceRateMilliPct: preset.serviceRateMilliPct,
+                          itemRateMilliPct: preset.itemRateMilliPct,
+                        })}
+                      </option>
+                    ))
+                  }
+                  <option value="exempt" selected={currentTaxMode === "exempt"}>
+                    Tax-exempt (0% — e.g. out-of-state / Oregon)
+                  </option>
+                  <option value="custom" selected={currentTaxMode === "custom"}>
+                    Custom rates for this job
+                  </option>
+                </select>
+              </div>
+              <div
+                class:list={[
+                  "grid gap-3 sm:grid-cols-3",
+                  currentTaxMode !== "custom" && currentTaxMode !== "exempt" && "hidden",
+                ]}
+                data-job-tax-custom
+              >
+                <div class="field">
+                  <label for="jobTaxJurisdiction">Jurisdiction label</label>
+                  <input
+                    id="jobTaxJurisdiction"
+                    name="taxJurisdiction"
+                    maxlength="80"
+                    placeholder="e.g. Oregon"
+                    value={job.taxSnapshot?.jurisdiction ?? ""}
+                  />
+                </div>
+                <div class:list={["field", currentTaxMode !== "custom" && "hidden"]} data-job-tax-rates>
+                  <label for="jobCustomServiceTaxRate">Service rate (%)</label>
+                  <input
+                    id="jobCustomServiceTaxRate"
+                    name="customServiceTaxRate"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.001"
+                    value={formatTaxRateInput(job.taxSnapshot?.serviceRateMilliPct ?? workspace.defaultServiceTaxRateMilliPct ?? 0)}
+                  />
+                </div>
+                <div class:list={["field", currentTaxMode !== "custom" && "hidden"]} data-job-tax-rates>
+                  <label for="jobCustomItemTaxRate">Item rate (%)</label>
+                  <input
+                    id="jobCustomItemTaxRate"
+                    name="customItemTaxRate"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.001"
+                    value={formatTaxRateInput(job.taxSnapshot?.itemRateMilliPct ?? workspace.defaultItemTaxRateMilliPct ?? 0)}
+                  />
+                </div>
+              </div>
+              {!job.proposalSnapshot && (
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="field">
+                    <label for="jobItemTaxCategory">Product tax type</label>
+                    <select id="jobItemTaxCategory" name="itemTaxCategoryOverride">
+                      <option value="service" selected={(jobTotals.lines[0]?.taxCategory ?? job.package?.taxCategory ?? "service") === "service"}>
+                        Service
+                      </option>
+                      <option value="item" selected={(jobTotals.lines[0]?.taxCategory ?? job.package?.taxCategory) === "item"}>
+                        Item / deliverable
+                      </option>
+                      <option value="exempt" selected={(jobTotals.lines[0]?.taxCategory ?? job.package?.taxCategory) === "exempt"}>
+                        Tax-exempt (0%)
+                      </option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="jobItemTaxRate">Product custom % (optional)</label>
+                    <input
+                      id="jobItemTaxRate"
+                      name="itemTaxRateOverride"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.001"
+                      placeholder="Inherit job rule"
+                      value={jobTotals.lines[0]?.isOverride ? formatTaxRateInput(jobTotals.lines[0].appliedRateMilliPct) : ""}
+                    />
+                  </div>
+                </div>
+              )}
+              <div class="flex flex-wrap items-center gap-3">
+                <button class="btn btn-secondary !py-1.5 text-xs" type="submit">
+                  Update sales tax &amp; payment schedule
+                </button>
+                {job.clientSignedAt && (
+                  <span class="text-xs text-amber-800">
+                    Contract is already signed — tax and pending payments will update without altering signed contract text.
+                  </span>
+                )}
+              </div>
+            </form>
+          </details>
         )
       }
 
@@ -337,6 +530,11 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
         <div class="flex flex-wrap gap-2">
           <input class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm" readonly value={portalUrl} />
           <a class="btn btn-secondary" href={previewPortalUrl} target="_blank" rel="noreferrer">Preview</a>
+          {!awaitingSelection && (
+            <a class="btn btn-secondary" href={invoicePreviewUrl} target="_blank" rel="noreferrer">
+              Invoice / Receipt
+            </a>
+          )}
           {job.status !== "cancelled" && (
             <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}/send-proposal`}>
               <button class="btn btn-primary" type="submit">Email proposal</button>
@@ -1452,4 +1650,16 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
     });
   };
   callCheckboxes.forEach((cb) => cb.addEventListener("change", syncCallLimit));
+
+  const jobTaxMode = document.getElementById("jobTaxMode") as HTMLSelectElement | null;
+  const jobTaxCustom = document.querySelector<HTMLElement>("[data-job-tax-custom]");
+  const jobTaxRates = document.querySelectorAll<HTMLElement>("[data-job-tax-rates]");
+  const syncJobTaxMode = () => {
+    if (!jobTaxMode || !jobTaxCustom) return;
+    const mode = jobTaxMode.value;
+    jobTaxCustom.classList.toggle("hidden", mode !== "custom" && mode !== "exempt");
+    jobTaxRates.forEach((el) => el.classList.toggle("hidden", mode !== "custom"));
+  };
+  jobTaxMode?.addEventListener("change", syncJobTaxMode);
+  syncJobTaxMode();
 </script>

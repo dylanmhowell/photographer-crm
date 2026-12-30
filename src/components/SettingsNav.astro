@@ -1,10 +1,20 @@
 ---
 const path = Astro.url.pathname;
+const isTaxes = path.startsWith("/app/settings/taxes");
 const isTemplates = path.startsWith("/app/settings/templates");
 const isSecurity = path.startsWith("/app/settings/security");
 
 const tabs = [
-  { href: "/app/settings", label: "General & Brand", active: !isTemplates && !isSecurity },
+  {
+    href: "/app/settings",
+    label: "General & Brand",
+    active: !isTaxes && !isTemplates && !isSecurity,
+  },
+  {
+    href: "/app/settings/taxes",
+    label: "Sales Tax",
+    active: isTaxes,
+  },
   {
     href: "/app/settings/templates",
     label: "Email & SMS Templates",

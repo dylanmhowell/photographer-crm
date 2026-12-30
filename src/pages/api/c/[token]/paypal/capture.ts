@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { completePayment } from "../../../../../lib/complete-payment";
+import { sendPaymentReceiptEmail } from "../../../../../lib/receipts";
 import {
   getJobByClientToken,
   isClientPortalExpired,
@@ -102,6 +103,15 @@ export const GET: APIRoute = async (context) => {
       providerOrderId: payment.providerOrderId,
       providerCaptureId: capture.id,
     });
+
+    try {
+      await sendPaymentReceiptEmail(db, env, {
+        jobId: job.id,
+        paymentId: payment.id,
+      });
+    } catch (err) {
+      console.error("Failed to send payment receipt email", err);
+    }
 
     try {
       await recordProposalEvent(db, {

@@ -78,6 +78,9 @@ const error = resolveError(Astro.url.searchParams.get("error"));
     action={`/api/proposals/${encodeURIComponent(template.id)}`}
     submitLabel="Save template"
     cancelHref="/app/proposals"
+    taxPresets={workspace.taxPresets ?? []}
+    workspaceDefaultServiceRateMilliPct={workspace.defaultServiceTaxRateMilliPct ?? 0}
+    workspaceDefaultItemRateMilliPct={workspace.defaultItemTaxRateMilliPct ?? 0}
     initial={{
       name: template.name,
       intro: template.intro,
@@ -85,6 +88,7 @@ const error = resolveError(Astro.url.searchParams.get("error"));
       addonsSectionTitle: template.addonsSectionTitle,
       options: template.options,
       addons: template.addons,
+      taxPresetId: template.taxPresetId,
       paymentSchedule: template.paymentSchedule,
       automations: template.automations,
       contractBody: template.contractBody,

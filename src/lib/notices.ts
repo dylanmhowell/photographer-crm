@@ -5,6 +5,14 @@
 
 export const NOTICE_MESSAGES = {
   saved: "Settings saved.",
+  tax_settings_saved: "Sales tax settings saved.",
+  invalid_tax_rate: "Please enter valid tax rates between 0% and 100% (up to 3 decimal places).",
+  invalid_tax_preset: "Each tax preset needs a name and valid Service / Item rates (0–100%).",
+  package_created: "Package created.",
+  package_updated: "Package saved.",
+  package_deleted: "Package deleted.",
+  job_tax_updated: "Sales tax updated on this job.",
+  job_tax_locked: "Sales tax cannot be changed after a payment has been completed.",
   studio_name_required: "Please enter a studio name.",
   invalid_timezone: "Please enter a valid IANA timezone (e.g. America/Denver).",
   invalid_logo_url: "Logo URL must be a valid public https:// URL.",
@@ -152,6 +160,10 @@ export const ERROR_MESSAGES = {
   missing_fields: "Please fill out all required fields.",
   invalid_date: "Please choose a valid event date.",
   invalid_amount: "Please enter a valid non-negative package total.",
+  invalid_tax_rate: "Please enter valid tax rates between 0% and 100% (up to 3 decimal places).",
+  package_not_found: "Package not found.",
+  invalid_package: "Please check the package name, price, tax settings, and payment rules.",
+  package_save_failed: "Could not save package. Please try again.",
   job_create_failed: "Could not create job. Please check your inputs and try again.",
   job_delete_confirm_required:
     "To delete a paid or signed job, check the warning box and type DELETE to confirm.",

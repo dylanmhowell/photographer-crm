@@ -3,18 +3,33 @@ import type { PackageAutomations, PaymentSchedule } from "../db/schema";
 export type PlannedPayment = {
   kind: "booking" | "retainer" | "final";
   amountCents: number;
+  subtotalCents: number;
+  taxCents: number;
   /** null = due immediately at booking / on contract */
   dueAt: Date | null;
 };
 
-/** Resolve retainer + final (or pay-in-full) amounts from a package total. */
+/** Resolve retainer + final (or pay-in-full) amounts from a package total (including any sales tax). */
 export function planPayments(
   totalCents: number,
   schedule: PaymentSchedule,
   eventDate: Date,
+  taxBreakdown?: { subtotalCents: number; taxCents: number },
 ): PlannedPayment[] {
+  const jobTaxCents = Math.max(0, taxBreakdown?.taxCents ?? 0);
+  const jobSubtotalCents =
+    taxBreakdown != null ? taxBreakdown.subtotalCents : totalCents;
+
   if (schedule.mode === "pay_in_full") {
-    return [{ kind: "booking", amountCents: totalCents, dueAt: null }];
+    return [
+      {
+        kind: "booking",
+        amountCents: totalCents,
+        subtotalCents: jobSubtotalCents,
+        taxCents: jobTaxCents,
+        dueAt: null,
+      },
+    ];
   }
 
   const retainerCents =
@@ -24,13 +39,45 @@ export function planPayments(
 
   const finalCents = Math.max(totalCents - retainerCents, 0);
   if (finalCents === 0) {
-    return [{ kind: "retainer", amountCents: retainerCents, dueAt: null }];
+    return [
+      {
+        kind: "retainer",
+        amountCents: retainerCents,
+        subtotalCents: jobSubtotalCents,
+        taxCents: jobTaxCents,
+        dueAt: null,
+      },
+    ];
   }
+
+  const retainerTaxCents =
+    totalCents > 0 && jobTaxCents > 0
+      ? Math.min(
+          retainerCents,
+          Math.min(jobTaxCents, Math.round((retainerCents * jobTaxCents) / totalCents)),
+        )
+      : 0;
+  const retainerSubtotalCents = retainerCents - retainerTaxCents;
+  const finalTaxCents = jobTaxCents - retainerTaxCents;
+  const finalSubtotalCents = finalCents - finalTaxCents;
+
   const dueAt = addDays(eventDate, -schedule.finalDueDaysBefore);
 
   return [
-    { kind: "retainer", amountCents: retainerCents, dueAt: null },
-    { kind: "final", amountCents: finalCents, dueAt },
+    {
+      kind: "retainer",
+      amountCents: retainerCents,
+      subtotalCents: retainerSubtotalCents,
+      taxCents: retainerTaxCents,
+      dueAt: null,
+    },
+    {
+      kind: "final",
+      amountCents: finalCents,
+      subtotalCents: finalSubtotalCents,
+      taxCents: finalTaxCents,
+      dueAt,
+    },
   ];
 }
 

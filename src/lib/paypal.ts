@@ -62,6 +62,8 @@ export async function createPayPalOrder(
   env: AppEnv,
   opts: {
     amountCents: number;
+    subtotalCents?: number;
+    taxCents?: number;
     description: string;
     returnUrl: string;
     cancelUrl: string;
@@ -72,6 +74,55 @@ export async function createPayPalOrder(
     throw new Error("Invalid payment amount");
   }
 
+  const hasTaxBreakdown =
+    typeof opts.subtotalCents === "number" &&
+    typeof opts.taxCents === "number" &&
+    opts.taxCents > 0 &&
+    opts.subtotalCents >= 0 &&
+    opts.subtotalCents + opts.taxCents === opts.amountCents;
+
+  const description = opts.description.slice(0, 127);
+  const purchaseUnit: Record<string, unknown> = {
+    custom_id: opts.customId,
+    description,
+    amount: {
+      currency_code: "USD",
+      value: (opts.amountCents / 100).toFixed(2),
+      ...(hasTaxBreakdown
+        ? {
+            breakdown: {
+              item_total: {
+                currency_code: "USD",
+                value: (opts.subtotalCents! / 100).toFixed(2),
+              },
+              tax_total: {
+                currency_code: "USD",
+                value: (opts.taxCents! / 100).toFixed(2),
+              },
+            },
+          }
+        : {}),
+    },
+    ...(hasTaxBreakdown
+      ? {
+          items: [
+            {
+              name: description,
+              quantity: "1",
+              unit_amount: {
+                currency_code: "USD",
+                value: (opts.subtotalCents! / 100).toFixed(2),
+              },
+              tax: {
+                currency_code: "USD",
+                value: (opts.taxCents! / 100).toFixed(2),
+              },
+            },
+          ],
+        }
+      : {}),
+  };
+
   const token = await getPayPalAccessToken(env);
   const res = await fetch(`${paypalBase(env.PAYPAL_MODE)}/v2/checkout/orders`, {
     method: "POST",
@@ -81,16 +132,7 @@ export async function createPayPalOrder(
     },
     body: JSON.stringify({
       intent: "CAPTURE",
-      purchase_units: [
-        {
-          custom_id: opts.customId,
-          description: opts.description.slice(0, 127),
-          amount: {
-            currency_code: "USD",
-            value: (opts.amountCents / 100).toFixed(2),
-          },
-        },
-      ],
+      purchase_units: [purchaseUnit],
       application_context: {
         return_url: opts.returnUrl,
         cancel_url: opts.cancelUrl,
