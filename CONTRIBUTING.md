@@ -75,6 +75,16 @@ Branch name ideas:
 - If you can’t run the full stack yet, say so in the PR — docs-only and copy fixes are still welcome.
 - Click through the flow you touched (e.g. create a job → open client link).
 
+Every pull request runs automated checks. You can run the same ones locally without any secrets:
+
+```bash
+npm test
+npm run check
+npm run build
+```
+
+If you change `src/db/schema.ts`, also run `npm run db:generate` and commit the new files in `drizzle/`.
+
 ### 5. Commit and push to *your* fork
 
 ```bash
