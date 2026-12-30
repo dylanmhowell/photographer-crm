@@ -11,6 +11,7 @@ import {
   encryptAppSecret,
   encryptScopedSecret,
 } from "../src/lib/crypto";
+import { readEnv } from "../src/lib/env";
 import {
   encryptIcalFeedUrl,
   resolveIcalFeedUrl,
@@ -353,5 +354,27 @@ describe("edge KV rate limiting, Turnstile, and Cloudflare Access", () => {
       CF_ACCESS_AUD: "aud_123",
     });
     assert.equal(configuredMissingJwt.ok, false);
+  });
+
+  it("isolates Cloudflare Worker runtime env from process/build-time secrets", () => {
+    const prevAud = process.env.CF_ACCESS_AUD;
+    const prevTurnstile = process.env.TURNSTILE_SECRET_KEY;
+    process.env.CF_ACCESS_AUD = "studio-only-aud";
+    process.env.TURNSTILE_SECRET_KEY = "studio-only-turnstile";
+    try {
+      const workerEnv = readEnv({
+        DATABASE_URL: "postgres://demo",
+        NEON_AUTH_BASE_URL: "https://demo-auth.example",
+        NEON_AUTH_COOKIE_SECRET: "d".repeat(32),
+        APP_URL: "https://demo.example",
+      });
+      assert.equal(workerEnv.CF_ACCESS_AUD, undefined);
+      assert.equal(workerEnv.TURNSTILE_SECRET_KEY, undefined);
+    } finally {
+      if (prevAud === undefined) delete process.env.CF_ACCESS_AUD;
+      else process.env.CF_ACCESS_AUD = prevAud;
+      if (prevTurnstile === undefined) delete process.env.TURNSTILE_SECRET_KEY;
+      else process.env.TURNSTILE_SECRET_KEY = prevTurnstile;
+    }
   });
 });

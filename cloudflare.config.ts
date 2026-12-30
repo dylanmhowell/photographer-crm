@@ -7,9 +7,10 @@ export default defineConfig(({ mode }) => {
 	const isDemo = mode === "demo";
 	if (isDemo) {
 		config({ path: ".env.demo" });
+	} else {
+		config({ path: ".env.local" });
+		config();
 	}
-	config({ path: ".env.local" });
-	config();
 
 	const workerName = isDemo
 		? process.env.CF_DEMO_WORKER_NAME || "simple-crm-demo"
