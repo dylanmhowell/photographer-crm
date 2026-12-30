@@ -1,11 +1,14 @@
 import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { jobs } from "../../../../../db/schema";
-import { getJobByClientToken } from "../../../../../lib/jobs";
+import {
+  getJobByClientToken,
+  isClientPortalExpired,
+} from "../../../../../lib/jobs";
 import { isAwaitingProposalSelection } from "../../../../../lib/proposals";
 import { getAppContext } from "../../../../../lib/request";
 import {
-  checkRateLimit,
+  checkEdgeRateLimit,
   getClientIp,
   isAllowedRedirectUrl,
 } from "../../../../../lib/security";
@@ -27,16 +30,24 @@ export const POST: APIRoute = async (context) => {
   const safeToken = encodeURIComponent(token);
 
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`portal:signwell:${ip}:${token}`, 10, 10 * 60_000);
+  const { db, env, kv } = await getAppContext(context);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `portal:signwell:${ip}:${token}`,
+    10,
+    10 * 60_000,
+  );
   if (!rate.allowed) {
     return context.redirect(`/c/${safeToken}?notice=rate_limited`);
   }
 
-  const { db, env } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
 
   if (!job || !job.workspace || !job.client) {
     return new Response("Not found", { status: 404 });
+  }
+  if (isClientPortalExpired(job)) {
+    return new Response("Link expired", { status: 410 });
   }
 
   if (job.status === "cancelled") {

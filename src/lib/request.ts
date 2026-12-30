@@ -5,21 +5,27 @@ import { workspaces } from "../db/schema";
 import { getNeonSessionUser } from "./auth";
 import { seedDemoWorkspaceData } from "./demo";
 import { isDemoUserEmail, readAppBrand, readEnv, type AppEnv } from "./env";
+import { isMfaSatisfiedForUser } from "./mfa";
+import type { RateLimitKvLike } from "./security";
 import { ensureWorkspaceForUser } from "./workspace";
 
 type Ctx = APIContext | AstroGlobal;
 
-let cfEnvPromise: Promise<Partial<AppEnv>> | null = null;
+type CloudflareRuntimeEnv = Partial<AppEnv> & {
+  SESSION?: RateLimitKvLike;
+};
+
+let cfEnvPromise: Promise<CloudflareRuntimeEnv> | null = null;
 const verifiedDemoWorkspaces = new Set<string>();
 
-function runtimeEnv(): Promise<Partial<AppEnv>> {
+export function getCloudflareRuntimeEnv(): Promise<CloudflareRuntimeEnv> {
   // Astro 6 + Cloudflare: use cloudflare:workers env when available.
   // Local `astro dev` falls back to import.meta.env / process.env via readEnv().
   if (!cfEnvPromise) {
     cfEnvPromise = import(/* @vite-ignore */ "cloudflare:workers")
       .then((mod) => {
-        const env = (mod as unknown as { env?: Record<string, string | undefined> }).env;
-        return env && typeof env === "object" ? (env as Partial<AppEnv>) : {};
+        const env = (mod as unknown as { env?: CloudflareRuntimeEnv }).env;
+        return env && typeof env === "object" ? env : {};
       })
       .catch(() => ({}));
   }
@@ -27,13 +33,20 @@ function runtimeEnv(): Promise<Partial<AppEnv>> {
 }
 
 export async function getAppBrand() {
-  return readAppBrand(await runtimeEnv());
+  return readAppBrand(await getCloudflareRuntimeEnv());
 }
 
 export async function getAppContext(_ctx: Ctx) {
-  const env = readEnv(await runtimeEnv());
+  const cfEnv = await getCloudflareRuntimeEnv();
+  const env = readEnv(cfEnv);
   const db = createDb(getDatabaseUrl(env));
-  return { env, db };
+  const kv: RateLimitKvLike | null =
+    cfEnv.SESSION &&
+    typeof cfEnv.SESSION.get === "function" &&
+    typeof cfEnv.SESSION.put === "function"
+      ? cfEnv.SESSION
+      : null;
+  return { env, db, kv };
 }
 
 export async function requirePhotographer(ctx: Ctx) {
@@ -41,12 +54,17 @@ export async function requirePhotographer(ctx: Ctx) {
   const user = await getNeonSessionUser(ctx, app.env);
 
   if (!user) {
-    return { ...app, user: null, workspace: null } as const;
+    return { ...app, user: null, workspace: null, mfaPending: false as const };
+  }
+
+  const mfa = await isMfaSatisfiedForUser(ctx, app.db, app.env, user.id);
+  if (mfa.enabled && !mfa.verified) {
+    return { ...app, user: null, workspace: null, mfaPending: true as const };
   }
 
   let workspace = await ensureWorkspaceForUser(app.db, user, app.env);
   if (!workspace) {
-    return { ...app, user, workspace: null } as const;
+    return { ...app, user, workspace: null, mfaPending: false as const };
   }
 
   const isDemo = isDemoUserEmail(user.email, app.env);
@@ -73,11 +91,15 @@ export async function requirePhotographer(ctx: Ctx) {
     ...app,
     user,
     workspace,
-  } as const;
+    mfaPending: false as const,
+  };
 }
 
 export async function requirePhotographerOrRedirect(astro: AstroGlobal) {
   const ctx = await requirePhotographer(astro);
+  if (ctx.mfaPending) {
+    return { redirected: true as const, response: astro.redirect("/login/mfa") };
+  }
   if (!ctx.user) {
     return { redirected: true as const, response: astro.redirect("/login") };
   }

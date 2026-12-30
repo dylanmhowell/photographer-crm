@@ -1,8 +1,10 @@
 ---
 import PublicLayout from "../layouts/PublicLayout.astro";
+import TurnstileWidget from "../components/TurnstileWidget.astro";
 import { isDemoLoginEnabled } from "../lib/env";
 import { resolveError } from "../lib/notices";
 import { getAppBrand } from "../lib/request";
+import { isTurnstileConfigured } from "../lib/turnstile";
 import { isSignupOpen } from "../lib/workspace";
 
 const appBrand = await getAppBrand();
@@ -10,15 +12,20 @@ const appBrand = await getAppBrand();
 let configError = false;
 let signupOpen = false;
 let demoEnabled = false;
+let turnstileSiteKey: string | null = null;
 
 try {
   const { requirePhotographer } = await import("../lib/request");
-  const { user, workspace, db, env } = await requirePhotographer(Astro);
+  const { user, workspace, mfaPending, db, env } = await requirePhotographer(Astro);
+  if (mfaPending) {
+    return Astro.redirect("/login/mfa");
+  }
   if (user && workspace) {
     return Astro.redirect("/app");
   }
   signupOpen = await isSignupOpen(db, env);
   demoEnabled = isDemoLoginEnabled(env);
+  turnstileSiteKey = isTurnstileConfigured(env) ? env.TURNSTILE_SITE_KEY!.trim() : null;
 } catch (error) {
   console.error("Login page configuration check failed", error);
   configError = true;
@@ -101,6 +108,7 @@ const error = resolveError(Astro.url.searchParams.get("error"));
           autocomplete="current-password"
         />
       </div>
+      <TurnstileWidget siteKey={turnstileSiteKey} />
       <button
         class:list={["btn", demoEnabled && !configError ? "btn-secondary" : "btn-primary"]}
         type="submit"

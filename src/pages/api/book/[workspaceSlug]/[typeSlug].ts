@@ -8,8 +8,9 @@ import {
   createBookingRecord,
   isSlotAvailable,
 } from "../../../../lib/scheduling";
-import { checkRateLimit, getClientIp } from "../../../../lib/security";
+import { checkEdgeRateLimit, getClientIp } from "../../../../lib/security";
 import { parseDateKey, zonedWallTimeToUtc } from "../../../../lib/solar";
+import { verifyTurnstileToken } from "../../../../lib/turnstile";
 
 const bookingFormSchema = z.object({
   mode: z.enum(["slot", "request"]),
@@ -23,13 +24,13 @@ const bookingFormSchema = z.object({
 });
 
 export const POST: APIRoute = async (context) => {
-  const { db, env } = await getAppContext(context);
+  const { db, env, kv } = await getAppContext(context);
   const workspaceSlug = context.params.workspaceSlug!;
   const typeSlug = context.params.typeSlug!;
   const basePath = `/book/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(typeSlug)}`;
 
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`book:${workspaceSlug}:${ip}`, 12, 10 * 60_000);
+  const rate = await checkEdgeRateLimit(kv, `book:${workspaceSlug}:${ip}`, 12, 10 * 60_000);
   if (!rate.allowed) {
     return context.redirect(`${basePath}?notice=rate_limited`);
   }
@@ -53,6 +54,16 @@ export const POST: APIRoute = async (context) => {
   }
 
   const form = await context.request.formData();
+
+  const turnstile = await verifyTurnstileToken(
+    env,
+    String(form.get("cf-turnstile-response") ?? ""),
+    ip,
+  );
+  if (!turnstile.ok) {
+    return context.redirect(`${basePath}?notice=turnstile_failed`);
+  }
+
   const parsed = bookingFormSchema.safeParse({
     mode: String(form.get("mode") ?? "slot"),
     startsAtIso: String(form.get("startsAtIso") ?? ""),

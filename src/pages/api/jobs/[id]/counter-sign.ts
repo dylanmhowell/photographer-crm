@@ -2,12 +2,13 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { jobs } from "../../../../db/schema";
+import { sendSignedContractCopy } from "../../../../lib/contracts";
 import { requirePhotographer } from "../../../../lib/request";
 
 const signatureSchema = z.string().trim().min(1).max(120);
 
 export const POST: APIRoute = async (context) => {
-  const { user, workspace, db } = await requirePhotographer(context);
+  const { user, workspace, db, env } = await requirePhotographer(context);
   if (!user || !workspace) return context.redirect("/login");
 
   const jobId = context.params.id!;
@@ -21,6 +22,7 @@ export const POST: APIRoute = async (context) => {
 
   const job = await db.query.jobs.findFirst({
     where: and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspace.id)),
+    with: { client: true },
   });
   if (!job || !job.clientSignedAt) {
     return context.redirect("/app/jobs");
@@ -39,15 +41,29 @@ export const POST: APIRoute = async (context) => {
       ? "contract_signed"
       : job.status;
 
+  const signedAt = new Date();
   await db
     .update(jobs)
     .set({
-      photographerSignedAt: new Date(),
+      photographerSignedAt: signedAt,
       photographerSignatureName: parsedName.data,
       status: nextStatus,
-      updatedAt: new Date(),
+      updatedAt: signedAt,
     })
     .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspace.id)));
+
+  if (job.client) {
+    await sendSignedContractCopy(db, env, {
+      workspace,
+      job: {
+        ...job,
+        client: job.client,
+        photographerSignedAt: signedAt,
+        photographerSignatureName: parsedName.data,
+      },
+      stage: "fully_executed",
+    });
+  }
 
   return context.redirect(`/app/jobs/${safeJobId}?notice=counter_signed`);
 };

@@ -1,13 +1,19 @@
 ---
 const path = Astro.url.pathname;
 const isTemplates = path.startsWith("/app/settings/templates");
+const isSecurity = path.startsWith("/app/settings/security");
 
 const tabs = [
-  { href: "/app/settings", label: "General & Brand", active: !isTemplates },
+  { href: "/app/settings", label: "General & Brand", active: !isTemplates && !isSecurity },
   {
     href: "/app/settings/templates",
     label: "Email & SMS Templates",
     active: isTemplates,
+  },
+  {
+    href: "/app/settings/security",
+    label: "Security & 2FA",
+    active: isSecurity,
   },
 ];
 ---

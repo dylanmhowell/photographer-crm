@@ -1,0 +1,438 @@
+---
+import { desc, eq, or } from "drizzle-orm";
+import SettingsNav from "../../../components/SettingsNav.astro";
+import { securityEvents, userMfa } from "../../../db/schema";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { isCfAccessConfigured } from "../../../lib/cf-access";
+import {
+  decryptAppSecret,
+  hasDedicatedEncryptionKey,
+} from "../../../lib/crypto";
+import {
+  isDemoLoginEnabled,
+  isDemoUserEmail,
+  isMultiStudioSignupEnabled,
+} from "../../../lib/env";
+import {
+  buildOtpAuthUri,
+  formatTotpSecretForDisplay,
+  SECURITY_EVENT_LABELS,
+} from "../../../lib/mfa";
+import { resolveError, resolveNotice } from "../../../lib/notices";
+import { renderQrSvg } from "../../../lib/qr";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { isSignWellConfigured } from "../../../lib/signwell";
+import { resolveStudioName } from "../../../lib/studio";
+import { formatStudioDateTime } from "../../../lib/tracking";
+import { isTurnstileConfigured } from "../../../lib/turnstile";
+import { RECOVERY_FLASH_COOKIE } from "../../api/settings/mfa";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { user, workspace, db, env } = auth;
+const studioName = resolveStudioName(workspace);
+const isDemoAccount = isDemoUserEmail(user.email, env);
+
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const error = resolveError(Astro.url.searchParams.get("error"));
+
+const [mfaRow, recentEvents] = await Promise.all([
+  db.query.userMfa.findFirst({
+    where: eq(userMfa.userId, user.id),
+  }),
+  db.query.securityEvents.findMany({
+    where: or(
+      eq(securityEvents.workspaceId, workspace.id),
+      eq(securityEvents.userId, user.id),
+    ),
+    orderBy: [desc(securityEvents.createdAt)],
+    limit: 25,
+  }),
+]);
+
+// One-time flash display of newly generated recovery codes (stored in a short-lived HttpOnly cookie).
+let newlyGeneratedCodes: string[] = [];
+const flashCookie = Astro.cookies.get(RECOVERY_FLASH_COOKIE)?.value;
+if (flashCookie) {
+  Astro.cookies.delete(RECOVERY_FLASH_COOKIE, { path: "/app/settings/security" });
+  const decrypted = await decryptAppSecret(flashCookie, env, "mfa-recovery-flash");
+  if (decrypted) {
+    try {
+      const parsed = JSON.parse(decrypted) as unknown;
+      if (Array.isArray(parsed)) {
+        newlyGeneratedCodes = parsed.filter((c): c is string => typeof c === "string");
+      }
+    } catch {
+      // ignore malformed flash
+    }
+  }
+}
+
+const mfaEnabled = Boolean(mfaRow?.enabledAt);
+const mfaPendingSetup = Boolean(mfaRow && !mfaRow.enabledAt);
+let pendingSecretDisplay: string | null = null;
+let pendingQrSvg: string | null = null;
+
+if (mfaPendingSetup && mfaRow) {
+  const secret = await decryptAppSecret(mfaRow.totpSecretEnc, env, "mfa-totp");
+  if (secret) {
+    pendingSecretDisplay = formatTotpSecretForDisplay(secret);
+    const otpUri = buildOtpAuthUri({
+      issuer: studioName,
+      accountName: user.email,
+      secret,
+    });
+    pendingQrSvg = renderQrSvg(otpUri);
+  }
+}
+
+const postureItems = [
+  {
+    label: "Single-owner signup lock",
+    ok: !isMultiStudioSignupEnabled(env),
+    status: isMultiStudioSignupEnabled(env) ? "Multi-studio open" : "Locked",
+    detail: isMultiStudioSignupEnabled(env)
+      ? "ALLOW_SIGNUP=true allows anyone to register a workspace."
+      : "Public registration is closed now that your studio workspace exists.",
+  },
+  {
+    label: "Two-factor authentication (TOTP)",
+    ok: mfaEnabled,
+    status: mfaEnabled ? "Enabled" : "Not enabled",
+    detail: mfaEnabled
+      ? `${mfaRow?.recoveryCodeHashes.length ?? 0} backup recovery codes remaining.`
+      : "Enable authenticator-app 2FA below to protect your studio login.",
+  },
+  {
+    label: "Cloudflare Zero Trust Access",
+    ok: isCfAccessConfigured(env),
+    status: isCfAccessConfigured(env) ? "Verified in app" : "Optional",
+    detail: isCfAccessConfigured(env)
+      ? `Validating Cf-Access-Jwt-Assertion against ${env.CF_ACCESS_TEAM_DOMAIN}.`
+      : "Set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD if you place Cloudflare Access in front of /app and /login.",
+  },
+  {
+    label: "Cloudflare Turnstile bot protection",
+    ok: isTurnstileConfigured(env),
+    status: isTurnstileConfigured(env) ? "Active" : "Not configured",
+    detail: isTurnstileConfigured(env)
+      ? "Protecting login, signup, public booking, and website inquiry forms."
+      : "Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to block bot floods on public forms.",
+  },
+  {
+    label: "Dedicated encryption key (TOKEN_ENCRYPTION_KEY)",
+    ok: hasDedicatedEncryptionKey(env),
+    status: hasDedicatedEncryptionKey(env) ? "Dedicated key" : "Using session secret",
+    detail: hasDedicatedEncryptionKey(env)
+      ? "OAuth tokens, iCal URLs, and 2FA secrets use a dedicated AES-256-GCM key."
+      : "Set a 32+ char TOKEN_ENCRYPTION_KEY so rotating NEON_AUTH_COOKIE_SECRET never affects stored secrets.",
+  },
+  {
+    label: "Demo login disabled on studio",
+    ok: !isDemoLoginEnabled(env),
+    status: isDemoLoginEnabled(env) ? "Enabled (warning)" : "Disabled",
+    detail: isDemoLoginEnabled(env)
+      ? "DEMO_EMAIL / DEMO_PASSWORD are active on this deployment. Never enable demo login on your live studio Worker."
+      : "Shared demo login is off on this deployment.",
+  },
+  {
+    label: "Signed webhooks & cron",
+    ok:
+      Boolean(env.CRON_SECRET) &&
+      (!isSignWellConfigured(env) || Boolean(env.SIGNWELL_WEBHOOK_ID)),
+    status:
+      env.CRON_SECRET && (!isSignWellConfigured(env) || env.SIGNWELL_WEBHOOK_ID)
+        ? "Protected"
+        : "Check secrets",
+    detail:
+      "CRON_SECRET, SIGNWELL_WEBHOOK_ID, RESEND_WEBHOOK_SECRET, and GALLERY_WEBHOOK_SECRET fail closed when unset.",
+  },
+];
+---
+
+<AppLayout title="Security & 2FA" workspaceName={studioName}>
+  <div class="mb-6">
+    <h1 class="font-display text-3xl font-semibold tracking-tight">Security &amp; 2FA</h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Protect your studio login with an authenticator app, review deployment hardening, and inspect recent sign-in activity.
+    </p>
+  </div>
+
+  <SettingsNav />
+
+  {
+    notice && (
+      <p class="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</p>
+    )
+  }
+  {
+    error && (
+      <p class="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>
+    )
+  }
+
+  {
+    newlyGeneratedCodes.length > 0 && (
+      <section class="panel mb-6 max-w-2xl border-amber-300 bg-amber-50/70 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold text-amber-950">Save your backup recovery codes</h2>
+          <span class="status-pill bg-amber-200 text-amber-950">Shown once</span>
+        </div>
+        <p class="text-sm text-amber-950">
+          Store these single-use codes in your password manager (1Password, Apple Passwords, Bitwarden).
+          You will not be able to view them again after leaving this page.
+        </p>
+        <div class="grid grid-cols-2 gap-2 rounded-xl border border-amber-200 bg-white p-4 font-mono text-sm">
+          {newlyGeneratedCodes.map((code) => (
+            <div class="select-all text-center font-semibold text-[var(--color-ink)]">{code}</div>
+          ))}
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary text-xs"
+          data-copy-codes={newlyGeneratedCodes.join("\n")}
+        >
+          Copy all recovery codes
+        </button>
+      </section>
+    )
+  }
+
+  <div class="grid max-w-4xl gap-6">
+    <section class="panel space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-semibold">Two-Factor Authentication (Authenticator App)</h2>
+          <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+            Require a 6-digit TOTP code from 1Password, Apple Passwords, Google Authenticator, or Authy every time you sign in.
+          </p>
+        </div>
+        <span
+          class:list={[
+            "status-pill",
+            mfaEnabled ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900",
+          ]}
+        >
+          {mfaEnabled ? "Enabled" : mfaPendingSetup ? "Setup pending" : "Off"}
+        </span>
+      </div>
+
+      {
+        isDemoAccount ? (
+          <p class="rounded-lg bg-black/5 px-3 py-2 text-sm text-[var(--color-ink-muted)]">
+            Two-factor authentication is disabled for the shared demo account.
+          </p>
+        ) : mfaPendingSetup && pendingQrSvg && pendingSecretDisplay ? (
+          <div class="grid gap-5 rounded-xl border border-[var(--color-line)] bg-white p-4 sm:grid-cols-[200px_1fr]">
+            <div class="mx-auto w-48 overflow-hidden rounded-lg border border-[var(--color-line)] bg-white p-2">
+              <div set:html={pendingQrSvg} />
+            </div>
+            <div class="space-y-4">
+              <div>
+                <p class="text-sm font-semibold">1. Scan this QR code in your authenticator app</p>
+                <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+                  Generated locally on your server — this secret is never sent to any external service.
+                  Or enter the setup key manually:
+                </p>
+                <p class="mt-2 select-all rounded-lg bg-[var(--color-paper)] px-3 py-2 font-mono text-xs font-semibold tracking-wider text-[var(--color-ink)]">
+                  {pendingSecretDisplay}
+                </p>
+              </div>
+              <form class="grid gap-3" method="POST" action="/api/settings/mfa">
+                <input type="hidden" name="action" value="confirm" />
+                <div class="field">
+                  <label for="mfaConfirmCode">2. Enter the 6-digit code to activate</label>
+                  <input
+                    id="mfaConfirmCode"
+                    name="code"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    required
+                    maxlength="16"
+                    placeholder="123456"
+                    class="max-w-xs font-mono tracking-wider"
+                  />
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button class="btn btn-primary" type="submit">Verify &amp; enable 2FA</button>
+                </div>
+              </form>
+              <form method="POST" action="/api/settings/mfa">
+                <input type="hidden" name="action" value="cancel" />
+                <button
+                  type="submit"
+                  class="text-xs font-medium text-[var(--color-ink-muted)] hover:underline"
+                >
+                  Cancel setup
+                </button>
+              </form>
+            </div>
+          </div>
+        ) : mfaEnabled ? (
+          <div class="space-y-4">
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              Active since{" "}
+              <strong class="text-[var(--color-ink)]">
+                {formatStudioDateTime(mfaRow!.enabledAt!, workspace.timezone)}
+              </strong>
+              {" · "}
+              <strong class="text-[var(--color-ink)]">
+                {mfaRow!.recoveryCodeHashes.length}
+              </strong>{" "}
+              backup recovery {mfaRow!.recoveryCodeHashes.length === 1 ? "code" : "codes"} remaining.
+            </p>
+
+            <div class="grid gap-4 sm:grid-cols-2">
+              <form
+                class="space-y-3 rounded-xl border border-[var(--color-line)] bg-white p-4"
+                method="POST"
+                action="/api/settings/mfa"
+              >
+                <input type="hidden" name="action" value="regenerate" />
+                <p class="text-sm font-semibold">Regenerate recovery codes</p>
+                <p class="text-xs text-[var(--color-ink-muted)]">
+                  Replaces all unused backup codes with 8 fresh codes.
+                </p>
+                <input
+                  name="code"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  required
+                  maxlength="16"
+                  placeholder="Current 6-digit code"
+                  class="w-full rounded-lg border border-[var(--color-line)] px-3 py-2 font-mono text-sm"
+                />
+                <button class="btn btn-secondary text-xs" type="submit">
+                  Generate new codes
+                </button>
+              </form>
+
+              <form
+                class="space-y-3 rounded-xl border border-rose-200 bg-rose-50/40 p-4"
+                method="POST"
+                action="/api/settings/mfa"
+              >
+                <input type="hidden" name="action" value="disable" />
+                <p class="text-sm font-semibold text-rose-950">Turn off 2FA</p>
+                <p class="text-xs text-rose-900">
+                  Enter a current 6-digit code or backup recovery code to disable 2FA.
+                </p>
+                <input
+                  name="code"
+                  type="text"
+                  autocomplete="one-time-code"
+                  required
+                  maxlength="32"
+                  placeholder="6-digit or recovery code"
+                  class="w-full rounded-lg border border-rose-200 bg-white px-3 py-2 font-mono text-sm"
+                />
+                <button class="btn btn-secondary text-xs text-rose-800" type="submit">
+                  Disable 2FA
+                </button>
+              </form>
+            </div>
+          </div>
+        ) : (
+          <form method="POST" action="/api/settings/mfa">
+            <input type="hidden" name="action" value="start" />
+            <button class="btn btn-primary" type="submit">
+              Set up authenticator app
+            </button>
+          </form>
+        )
+      }
+    </section>
+
+    <section class="panel space-y-4">
+      <div>
+        <h2 class="text-lg font-semibold">Deployment Security Checklist</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Live status of built-in and environment-level protections on this deployment.
+        </p>
+      </div>
+      <ul class="divide-y divide-[var(--color-line)] text-sm">
+        {
+          postureItems.map((item) => (
+            <li class="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+              <div class="min-w-0 flex-1">
+                <p class="font-semibold text-[var(--color-ink)]">{item.label}</p>
+                <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">{item.detail}</p>
+              </div>
+              <span
+                class:list={[
+                  "status-pill shrink-0",
+                  item.ok ? "bg-teal-100 text-teal-900" : "bg-amber-100 text-amber-900",
+                ]}
+              >
+                {item.status}
+              </span>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="panel space-y-4">
+      <div>
+        <h2 class="text-lg font-semibold">Recent Security Activity</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Sign-ins, 2FA events, link rotations, and calendar connection changes.
+        </p>
+      </div>
+      {
+        recentEvents.length === 0 ? (
+          <p class="text-sm text-[var(--color-ink-muted)]">No security events recorded yet.</p>
+        ) : (
+          <ul class="divide-y divide-[var(--color-line)] text-sm">
+            {recentEvents.map((ev) => {
+              const meta = SECURITY_EVENT_LABELS[ev.type] ?? {
+                label: ev.type,
+                tone: "neutral" as const,
+              };
+              return (
+                <li class="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                  <div class="min-w-0">
+                    <span class="font-medium text-[var(--color-ink)]">{meta.label}</span>
+                    {ev.ip && (
+                      <span class="ml-2 font-mono text-xs text-[var(--color-ink-muted)]">
+                        {ev.ip}
+                      </span>
+                    )}
+                    {ev.userAgent && (
+                      <p class="mt-0.5 max-w-xl truncate text-xs text-[var(--color-ink-muted)]">
+                        {ev.userAgent}
+                      </p>
+                    )}
+                  </div>
+                  <span class="text-xs text-[var(--color-ink-muted)]">
+                    {formatStudioDateTime(ev.createdAt, workspace.timezone)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )
+      }
+    </section>
+  </div>
+</AppLayout>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-codes]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const text = btn.dataset.copyCodes;
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => (btn.textContent = orig), 1800);
+      } catch {
+        // ignore clipboard failure
+      }
+    });
+  });
+</script>

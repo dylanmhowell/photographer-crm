@@ -78,6 +78,13 @@
       "when": 1798130186808,
       "tag": "0010_performance_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798594754864,
+      "tag": "0011_security_hardening",
+      "breakpoints": true
     }
   ]
 }

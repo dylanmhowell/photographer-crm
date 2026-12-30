@@ -6,6 +6,7 @@ import {
   exchangeGoogleCodeForTokens,
   isGoogleCalendarOAuthConfigured,
 } from "../../../lib/google-calendar";
+import { recordSecurityEvent } from "../../../lib/mfa";
 import { requirePhotographer } from "../../../lib/request";
 import { timingSafeEqual } from "../../../lib/security";
 
@@ -62,7 +63,7 @@ export const GET: APIRoute = async (context) => {
     if (tokens.refreshToken) {
       updatePayload.googleCalendarRefreshTokenEnc = await encryptSecretToken(
         tokens.refreshToken,
-        env.NEON_AUTH_COOKIE_SECRET,
+        env,
       );
     }
 
@@ -74,6 +75,14 @@ export const GET: APIRoute = async (context) => {
       .update(workspaces)
       .set(updatePayload)
       .where(eq(workspaces.id, workspace.id));
+
+    await recordSecurityEvent(db, {
+      workspaceId: workspace.id,
+      userId: user.id,
+      type: "google_connected",
+      request: context.request,
+      metadata: { accountEmail: tokens.email ?? null },
+    });
 
     return context.redirect("/app/scheduling?notice=google_connected");
   } catch (err) {

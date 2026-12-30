@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { jobs } from "../../../db/schema";
+import { sendSignedContractCopy } from "../../../lib/contracts";
 import { getAppContext } from "../../../lib/request";
 import {
   getSignWellDocument,
@@ -144,7 +145,13 @@ export const POST: APIRoute = async (context) => {
           : job.status;
 
     const wasUnsignedByClient = !job.clientSignedAt;
+    const wasUnsignedByPhotographer = dualParty && !job.photographerSignedAt;
     const signerName = job.clientSignatureName ?? job.client?.name ?? "Client";
+    const photographerSigName =
+      job.photographerSignatureName ??
+      job.workspace?.photographerName ??
+      job.workspace?.businessName ??
+      "Photographer";
 
     await db
       .update(jobs)
@@ -154,11 +161,7 @@ export const POST: APIRoute = async (context) => {
         ...(dualParty
           ? {
               photographerSignedAt: job.photographerSignedAt ?? now,
-              photographerSignatureName:
-                job.photographerSignatureName ??
-                job.workspace?.photographerName ??
-                job.workspace?.businessName ??
-                "Photographer",
+              photographerSignatureName: photographerSigName,
             }
           : {}),
         signwellStatus: doc.status || "Completed",
@@ -179,6 +182,23 @@ export const POST: APIRoute = async (context) => {
       } catch (err) {
         console.error("Failed to log SignWell completed contract_signed event", err);
       }
+    }
+
+    if ((wasUnsignedByClient || wasUnsignedByPhotographer) && job.workspace && job.client) {
+      await sendSignedContractCopy(db, env, {
+        workspace: job.workspace,
+        job: {
+          ...job,
+          client: job.client,
+          clientSignedAt: job.clientSignedAt ?? now,
+          clientSignatureName: signerName,
+          photographerSignedAt: dualParty ? (job.photographerSignedAt ?? now) : job.photographerSignedAt,
+          photographerSignatureName: dualParty
+            ? photographerSigName
+            : job.photographerSignatureName,
+        },
+        stage: "fully_executed",
+      });
     }
   } else if (
     eventType === "document_declined" &&

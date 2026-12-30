@@ -1,7 +1,10 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { payments } from "../../../../../db/schema";
-import { getJobByClientToken } from "../../../../../lib/jobs";
+import {
+  getJobByClientToken,
+  isClientPortalExpired,
+} from "../../../../../lib/jobs";
 import { isAwaitingProposalSelection } from "../../../../../lib/proposals";
 import {
   createPayPalOrder,
@@ -9,7 +12,7 @@ import {
 } from "../../../../../lib/paypal";
 import { getAppContext } from "../../../../../lib/request";
 import {
-  checkRateLimit,
+  checkEdgeRateLimit,
   getClientIp,
   isAllowedRedirectUrl,
 } from "../../../../../lib/security";
@@ -24,14 +27,20 @@ export const POST: APIRoute = async (context) => {
   const safeToken = encodeURIComponent(token);
 
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`portal:paypal-create:${ip}:${token}`, 10, 10 * 60_000);
+  const { db, env, kv } = await getAppContext(context);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `portal:paypal-create:${ip}:${token}`,
+    10,
+    10 * 60_000,
+  );
   if (!rate.allowed) {
     return context.redirect(`/c/${safeToken}?notice=rate_limited`);
   }
 
-  const { db, env } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
+  if (isClientPortalExpired(job)) return new Response("Link expired", { status: 410 });
 
   // Allow payments on "completed" jobs too so clients can pay remaining balances to unlock
   // payment-gated galleries after the shoot is marked completed.

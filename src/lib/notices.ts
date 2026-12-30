@@ -41,6 +41,12 @@ export const NOTICE_MESSAGES = {
   signwell_received: "Thanks — your signature was received.",
   signwell_declined: "Contract signing was declined.",
   link_rotated: "Client portal link regenerated. Share the new link with your client.",
+  portal_expiry_updated: "Client portal link expiration updated.",
+  mfa_enabled: "Two-factor authentication is now enabled on your account.",
+  mfa_disabled: "Two-factor authentication has been turned off.",
+  mfa_recovery_regenerated: "New recovery codes generated. Save them in a safe place.",
+  mfa_setup_cancelled: "Two-factor authentication setup cancelled.",
+  turnstile_failed: "Please complete the verification check and try again.",
   proposal_emailed: "Proposal email sent to the client.",
   proposal_email_logged:
     "Proposal email logged (RESEND_API_KEY is not set, so no real email was sent).",
@@ -165,6 +171,9 @@ export const ERROR_MESSAGES = {
   demo_disabled: "Demo login is not enabled on this instance.",
   demo_login_failed:
     "Could not sign in to the demo workspace. Please check DEMO_EMAIL and DEMO_PASSWORD.",
+  mfa_invalid_code: "Invalid authenticator or recovery code. Please try again.",
+  mfa_demo_blocked: "Two-factor authentication cannot be enabled on the shared demo account.",
+  turnstile_failed: "Please complete the human verification check and try again.",
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_MESSAGES;

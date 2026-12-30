@@ -2,7 +2,8 @@ import type { APIRoute } from "astro";
 import { z } from "zod";
 import { withNeonAuthContext } from "../../../lib/auth";
 import { getAppContext } from "../../../lib/request";
-import { checkRateLimit, getClientIp } from "../../../lib/security";
+import { checkEdgeRateLimit, getClientIp } from "../../../lib/security";
+import { verifyTurnstileToken } from "../../../lib/turnstile";
 import { ensureWorkspaceForUser, isSignupOpen } from "../../../lib/workspace";
 
 const signUpSchema = z.object({
@@ -13,12 +14,12 @@ const signUpSchema = z.object({
 
 export const POST: APIRoute = async (context) => {
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`auth:signup:${ip}`, 5, 60 * 60_000);
+  const { env, db, kv } = await getAppContext(context);
+
+  const rate = await checkEdgeRateLimit(kv, `auth:signup:${ip}`, 5, 60 * 60_000);
   if (!rate.allowed) {
     return context.redirect("/signup?error=rate_limited");
   }
-
-  const { env, db } = await getAppContext(context);
 
   // Single-owner mode: lock registration once the first studio workspace exists
   // unless ALLOW_SIGNUP=true is explicitly set.
@@ -27,6 +28,15 @@ export const POST: APIRoute = async (context) => {
   }
 
   const form = await context.request.formData();
+
+  const turnstile = await verifyTurnstileToken(
+    env,
+    String(form.get("cf-turnstile-response") ?? ""),
+    ip,
+  );
+  if (!turnstile.ok) {
+    return context.redirect("/signup?error=turnstile_failed");
+  }
   const parsed = signUpSchema.safeParse({
     name: String(form.get("name") ?? ""),
     email: String(form.get("email") ?? ""),

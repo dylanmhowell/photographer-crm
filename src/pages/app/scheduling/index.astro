@@ -552,8 +552,11 @@ const sunsetPreviewDays = Array.from({ length: 7 }, (_, i) => {
               <ul class="space-y-2">
                 {externalFeeds.map((feed) => (
                   <li class="flex items-center justify-between gap-2 rounded-lg bg-[var(--color-paper)] px-2.5 py-2 text-xs">
-                    <span class="truncate font-medium" title={feed.url}>
-                      {feed.label}
+                    <span class="min-w-0 truncate">
+                      <span class="font-medium">{feed.label}</span>
+                      {feed.host && (
+                        <span class="ml-1.5 text-[var(--color-ink-muted)]">({feed.host})</span>
+                      )}
                     </span>
                     <form method="POST" action="/api/scheduling/calendar-settings">
                       <input type="hidden" name="section" value="remove_ical" />

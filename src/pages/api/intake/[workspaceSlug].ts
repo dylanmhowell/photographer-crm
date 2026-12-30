@@ -7,13 +7,18 @@ import {
   parseInquiryPayload,
 } from "../../../lib/inquiries";
 import { getAppContext } from "../../../lib/request";
-import { checkRateLimit, escapeHtml, getClientIp } from "../../../lib/security";
+import { checkEdgeRateLimit, escapeHtml, getClientIp } from "../../../lib/security";
 import { normalizeWebsiteUrl, resolveStudioName } from "../../../lib/studio";
+import {
+  hasValidIntakeWebhookSecret,
+  isTurnstileConfigured,
+  verifyTurnstileToken,
+} from "../../../lib/turnstile";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, X-Intake-Secret",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -98,17 +103,35 @@ export const POST: APIRoute = async (context) => {
 
   const slug = context.params.workspaceSlug ?? "";
   const ip = getClientIp(request);
-  const rate = checkRateLimit(`intake:${slug}:${ip}`, 8, 10 * 60_000);
+  const { db, env, kv } = await getAppContext(context);
+  const rate = await checkEdgeRateLimit(kv, `intake:${slug}:${ip}`, 8, 10 * 60_000);
   if (!rate.allowed) {
     return fail(429, "rate_limited", "Too many submissions. Please wait a few minutes and try again.");
   }
 
-  const { db, env } = await getAppContext(context);
   const workspace = await db.query.workspaces.findFirst({ where: eq(workspaces.slug, slug) });
   if (!workspace) return fail(404, "not_found", "This contact form isn't connected to a studio.");
 
   const payload = await readPayload(request);
   if (!payload) return fail(400, "invalid_body", "We couldn't read your submission. Please try again.");
+
+  // If Cloudflare Turnstile is configured, require a valid human verification token
+  // unless an authenticated server-to-server webhook secret is provided (e.g. Zapier/Make).
+  if (isTurnstileConfigured(env)) {
+    const webhookAuthed = await hasValidIntakeWebhookSecret(request, env);
+    if (!webhookAuthed) {
+      const turnstileToken =
+        payload["cf-turnstile-response"] ?? payload.cf_turnstile_response ?? "";
+      const check = await verifyTurnstileToken(env, turnstileToken, ip);
+      if (!check.ok) {
+        return fail(
+          403,
+          "turnstile_failed",
+          "Please go back, complete the verification check, and submit again.",
+        );
+      }
+    }
+  }
 
   const redirectRaw = REDIRECT_FIELDS.map((f) => payload[f]).find(Boolean);
   const redirectTo = safeIntakeRedirect(redirectRaw, workspace.websiteUrl);

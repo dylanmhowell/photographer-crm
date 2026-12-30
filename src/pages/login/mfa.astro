@@ -1,0 +1,77 @@
+---
+import PublicLayout from "../../layouts/PublicLayout.astro";
+import { getNeonSessionUser } from "../../lib/auth";
+import { isMfaSatisfiedForUser } from "../../lib/mfa";
+import { resolveError } from "../../lib/notices";
+import { getAppBrand, getAppContext } from "../../lib/request";
+
+const appBrand = await getAppBrand();
+const { db, env } = await getAppContext(Astro);
+const user = await getNeonSessionUser(Astro, env);
+
+if (!user) {
+  return Astro.redirect("/login");
+}
+
+const mfa = await isMfaSatisfiedForUser(Astro, db, env, user.id);
+if (!mfa.enabled || mfa.verified) {
+  return Astro.redirect("/app");
+}
+
+const error = resolveError(Astro.url.searchParams.get("error"));
+---
+
+<PublicLayout title={`Two-factor verification · ${appBrand.name}`}>
+  <div class="panel">
+    {
+      appBrand.logoUrl && (
+        <img
+          src={appBrand.logoUrl}
+          alt=""
+          class="mb-3 h-12 w-auto max-w-[12rem] object-contain"
+        />
+      )
+    }
+    <p class="font-display text-3xl font-semibold tracking-tight">Two-factor verification</p>
+    <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+      Signed in as <strong class="text-[var(--color-ink)]">{user.email}</strong>. Enter the
+      6-digit code from your authenticator app, or a backup recovery code.
+    </p>
+
+    {
+      error && (
+        <p class="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          {error}
+        </p>
+      )
+    }
+
+    <form class="mt-6 grid gap-4" method="POST" action="/api/auth/mfa/verify">
+      <div class="field">
+        <label for="code">Authenticator or recovery code</label>
+        <input
+          id="code"
+          name="code"
+          type="text"
+          inputmode="text"
+          autocomplete="one-time-code"
+          autofocus
+          required
+          maxlength="32"
+          placeholder="123456 or XXXX-XXXX-XXXX"
+          class="font-mono tracking-wider"
+        />
+      </div>
+      <button class="btn btn-primary" type="submit">Verify &amp; continue</button>
+    </form>
+
+    <form class="mt-4" method="POST" action="/api/auth/sign-out">
+      <button
+        type="submit"
+        class="text-sm font-medium text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:underline"
+      >
+        Sign out and use another account
+      </button>
+    </form>
+  </div>
+</PublicLayout>

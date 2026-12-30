@@ -105,8 +105,26 @@ export type WeeklyAvailability = Record<DayKey, DayAvailabilityRule>;
 export type ExternalIcalFeed = {
   id: string;
   label: string;
-  url: string;
+  /** Legacy plaintext URL (supported transparently on read) */
+  url?: string;
+  /** AES-256-GCM encrypted iCal URL */
+  urlEnc?: string;
+  /** Non-sensitive hostname label for UI display */
+  host?: string;
 };
+
+export type SecurityEventType =
+  | "sign_in_success"
+  | "sign_in_failed"
+  | "mfa_verified"
+  | "mfa_failed"
+  | "mfa_enabled"
+  | "mfa_disabled"
+  | "mfa_recovery_used"
+  | "mfa_recovery_regenerated"
+  | "token_rotated"
+  | "google_connected"
+  | "google_disconnected";
 
 export type CallSlotOffer = {
   id: string;
@@ -354,6 +372,10 @@ export const jobs = pgTable(
     automations: jsonb("automations").$type<PackageAutomations>().notNull(),
     /** Public client portal token */
     clientToken: text("client_token").notNull(),
+    /** Optional expiration timestamp for the public client portal link (auto-set after completion) */
+    clientTokenExpiresAt: timestamp("client_token_expires_at", {
+      withTimezone: true,
+    }),
     /** Client proposal engagement summary (excludes studio owner previews & bots) */
     proposalFirstViewedAt: timestamp("proposal_first_viewed_at", {
       withTimezone: true,
@@ -701,6 +723,50 @@ export const callSlotInvites = pgTable(
 );
 
 export type BookingType = typeof bookingTypes.$inferSelect;
+
+export const userMfa = pgTable("user_mfa", {
+  /** Neon Auth user id (neon_auth.user) */
+  userId: text("user_id").primaryKey(),
+  /** AES-256-GCM encrypted Base32 TOTP secret */
+  totpSecretEnc: text("totp_secret_enc").notNull(),
+  /** Null while setup is pending first code verification */
+  enabledAt: timestamp("enabled_at", { withTimezone: true }),
+  /** Last accepted 30-second TOTP counter step (prevents code replay) */
+  lastUsedStep: integer("last_used_step"),
+  /** Incremented on enable/disable/reset to invalidate prior MFA session cookies */
+  mfaVersion: integer("mfa_version").notNull().default(1),
+  /** Salted SHA-256 hashes of remaining single-use recovery codes */
+  recoveryCodeHashes: jsonb("recovery_code_hashes")
+    .$type<string[]>()
+    .notNull()
+    .default([]),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const securityEvents = pgTable(
+  "security_events",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    userId: text("user_id"),
+    type: text("type").$type<SecurityEventType>().notNull(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("security_events_workspace_created_at_idx").on(t.workspaceId, t.createdAt),
+    index("security_events_user_type_created_at_idx").on(
+      t.userId,
+      t.type,
+      t.createdAt,
+    ),
+  ],
+);
 
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   packages: many(packages),

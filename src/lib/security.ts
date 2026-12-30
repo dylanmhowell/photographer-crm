@@ -42,6 +42,51 @@ export function checkRateLimit(
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
+export type RateLimitKvLike = {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+};
+
+/**
+ * Distributed edge rate limiter backed by Cloudflare KV (when bound) with fast L1
+ * in-memory protection. Gracefully falls back to in-memory limiting in local dev/tests
+ * or if KV is temporarily unavailable.
+ */
+export async function checkEdgeRateLimit(
+  kv: RateLimitKvLike | null | undefined,
+  key: string,
+  limit: number,
+  windowMs: number,
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const local = checkRateLimit(key, limit, windowMs);
+  if (!local.allowed) return local;
+  if (!kv) return local;
+
+  const windowSec = Math.max(60, Math.ceil(windowMs / 1000));
+  const bucketIndex = Math.floor(Date.now() / windowMs);
+  const kvKey = `rl:v1:${key}:${bucketIndex}`;
+
+  try {
+    const raw = await kv.get(kvKey);
+    const current = raw ? Number.parseInt(raw, 10) : 0;
+    const safeCount = Number.isFinite(current) && current > 0 ? current : 0;
+    if (safeCount >= limit) {
+      const nextBucketMs = (bucketIndex + 1) * windowMs;
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((nextBucketMs - Date.now()) / 1000)),
+      };
+    }
+    await kv.put(kvKey, String(safeCount + 1), {
+      expirationTtl: windowSec + 60,
+    });
+  } catch (err) {
+    console.error("KV rate limit check failed; falling back to local limiter", err);
+  }
+
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
 /** Extract the best client IP header for rate limiting and signature audit logs. */
 export function getClientIp(request: Request): string {
   const cfIp = request.headers.get("cf-connecting-ip")?.trim();

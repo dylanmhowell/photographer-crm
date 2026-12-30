@@ -1,13 +1,16 @@
 import type { APIRoute } from "astro";
 import { completePayment } from "../../../../../lib/complete-payment";
-import { getJobByClientToken } from "../../../../../lib/jobs";
+import {
+  getJobByClientToken,
+  isClientPortalExpired,
+} from "../../../../../lib/jobs";
 import {
   capturePayPalOrder,
   isValidPayPalOrderId,
 } from "../../../../../lib/paypal";
 import { getAppContext } from "../../../../../lib/request";
 import {
-  checkRateLimit,
+  checkEdgeRateLimit,
   getClientIp,
   timingSafeEqual,
 } from "../../../../../lib/security";
@@ -21,14 +24,20 @@ export const GET: APIRoute = async (context) => {
   const safeToken = encodeURIComponent(token);
 
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`portal:paypal-capture:${ip}:${token}`, 15, 10 * 60_000);
+  const { db, env, kv } = await getAppContext(context);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `portal:paypal-capture:${ip}:${token}`,
+    15,
+    10 * 60_000,
+  );
   if (!rate.allowed) {
     return context.redirect(`/c/${safeToken}?notice=rate_limited`);
   }
 
-  const { db, env } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
+  if (isClientPortalExpired(job)) return new Response("Link expired", { status: 410 });
 
   if (job.status === "cancelled") {
     return context.redirect(`/c/${safeToken}?notice=job_cancelled`);

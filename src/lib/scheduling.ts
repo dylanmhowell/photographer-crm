@@ -739,6 +739,7 @@ export async function createBookingRecord(opts: {
         workspaceId: workspace.id,
         packageId: bookingType.packageId,
         existingClientId: resolvedClientId ?? undefined,
+        preserveExistingClient: true,
         clientName: opts.clientName,
         clientEmail: opts.clientEmail,
         phone: opts.clientPhone ?? undefined,

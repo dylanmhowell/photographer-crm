@@ -13,6 +13,7 @@ import { resolveNotice } from "../../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { normalizeWebsiteUrl } from "../../../lib/studio";
 import { formatStudioDateTime } from "../../../lib/tracking";
+import { isTurnstileConfigured } from "../../../lib/turnstile";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -74,6 +75,13 @@ const endpointUrl = new URL(`/api/intake/${encodeURIComponent(workspace.slug)}`,
 const endpointPath = new URL(endpointUrl).pathname;
 const website = normalizeWebsiteUrl(workspace.websiteUrl);
 const thankYouUrl = website ? new URL("/thank-you", website).toString() : "https://yourstudio.com/thank-you";
+const turnstileSiteKey = isTurnstileConfigured(env) ? env.TURNSTILE_SITE_KEY!.trim() : null;
+const turnstileWidgetLine = turnstileSiteKey
+  ? `\n  <!-- Bot protection (Cloudflare Turnstile) -->\n  <div class="cf-turnstile" data-sitekey="${turnstileSiteKey}"></div>`
+  : "";
+const turnstileScriptTag = turnstileSiteKey
+  ? `\n<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
+  : "";
 
 const snippet = `<form action="${endpointUrl}" method="POST">
   <input name="name" placeholder="Your name" required>
@@ -103,9 +111,9 @@ const snippet = `<form action="${endpointUrl}" method="POST">
   <!-- Filled automatically for source tracking -->
   <input type="hidden" name="utm_source"><input type="hidden" name="utm_medium">
   <input type="hidden" name="utm_campaign"><input type="hidden" name="referrer">
-  <input type="hidden" name="landing_page">
+  <input type="hidden" name="landing_page">${turnstileWidgetLine}
   <button type="submit">Send inquiry</button>
-</form>
+</form>${turnstileScriptTag}
 <script>
 (function () {
   var key = "crm_attribution", p = new URLSearchParams(location.search), a = null;
