@@ -94,6 +94,18 @@ function processEnv(): Record<string, string | undefined> {
 function mergeEnvSources(
   runtimeEnv?: Partial<AppEnv> | Record<string, string | undefined>,
 ): Record<string, string | undefined> {
+  // When running on Cloudflare Workers, `cloudflare:workers` env holds the worker's
+  // authoritative secrets & bindings — never let build-time `.env.local` values leak
+  // through `import.meta.env` (e.g. studio secrets leaking into `--mode demo` builds).
+  if (
+    runtimeEnv &&
+    ("ASSETS" in runtimeEnv ||
+      "SESSION" in runtimeEnv ||
+      "IMAGES" in runtimeEnv ||
+      ("DATABASE_URL" in runtimeEnv && "APP_URL" in runtimeEnv))
+  ) {
+    return { ...runtimeEnv } as Record<string, string | undefined>;
+  }
   return {
     ...(import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env,
     ...processEnv(),

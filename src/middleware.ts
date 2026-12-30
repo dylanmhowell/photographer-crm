@@ -89,14 +89,29 @@ function readOptionalSecurityEnv(
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
 } {
+  // In Cloudflare Workers, runtime bindings/secrets from `cloudflare:workers` are
+  // authoritative — never fall back to build-time `.env.local` values inlined into
+  // `import.meta.env` (prevents studio secrets like CF_ACCESS_* leaking into demo builds).
+  const hasRuntimeCfEnv = Object.keys(cfEnv).length > 0;
+  if (hasRuntimeCfEnv) {
+    const pickCf = (k: string): string | undefined => {
+      const val = cfEnv[k];
+      return typeof val === "string" && val.trim() ? val : undefined;
+    };
+    return {
+      TURNSTILE_SITE_KEY: pickCf("TURNSTILE_SITE_KEY"),
+      TURNSTILE_SECRET_KEY: pickCf("TURNSTILE_SECRET_KEY"),
+      CF_ACCESS_TEAM_DOMAIN: pickCf("CF_ACCESS_TEAM_DOMAIN"),
+      CF_ACCESS_AUD: pickCf("CF_ACCESS_AUD"),
+    };
+  }
+
   const proc =
     typeof process !== "undefined"
       ? (process.env as Record<string, string | undefined>)
       : {};
   const meta = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
   const pick = (k: string): string | undefined => {
-    const cfVal = cfEnv[k];
-    if (typeof cfVal === "string" && cfVal) return cfVal;
     if (proc[k]) return proc[k];
     if (meta[k]) return meta[k];
     return undefined;
