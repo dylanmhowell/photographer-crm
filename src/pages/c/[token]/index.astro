@@ -12,7 +12,10 @@ import {
   isGalleryExpired,
   isGalleryLockedByPayment,
 } from "../../../lib/galleries";
-import { getJobByClientToken } from "../../../lib/jobs";
+import {
+  getJobByClientToken,
+  isClientPortalExpired,
+} from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
 import { resolveNotice } from "../../../lib/notices";
 import {
@@ -52,9 +55,26 @@ const workspace = job.workspace;
 const isOwnerPreview =
   Astro.url.searchParams.get("preview") === "1" ||
   (await isWorkspaceOwnerRequest(Astro, env, workspace.ownerUserId));
+const isPortalExpired = isClientPortalExpired(job);
+const studioName = resolveStudioName(workspace);
+
+if (isPortalExpired && !isOwnerPreview) {
+  const contactEmail = workspace.contactEmail?.trim();
+  const expiredHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Link expired · ${studioName.replaceAll("<", "&lt;")}</title></head>
+<body style="margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#f7f4ef;color:#1c1917;">
+<div style="max-width:480px;margin:16vh auto;padding:28px;background:#fff;border:1px solid #e7e0d5;border-radius:16px;text-align:center;">
+<p style="margin:0 0 8px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.08em;color:#78716c;">${studioName.replaceAll("<", "&lt;")}</p>
+<h1 style="margin:0 0 10px;font-size:24px;">This client link has expired</h1>
+<p style="margin:0;color:#57534e;line-height:1.55;">For your privacy, client portal links expire automatically after a session is completed.${contactEmail ? ` Contact <a href="mailto:${contactEmail.replaceAll('"', "&quot;")}" style="color:#0f766e;">${contactEmail.replaceAll("<", "&lt;")}</a> if you need a fresh link or another copy of your contract.` : " Please reach out to the studio if you need a fresh link."}</p>
+</div></body></html>`;
+  return new Response(expiredHtml, {
+    status: 410,
+    headers: { "Content-Type": "text/html; charset=utf-8" },
+  });
+}
+
 const trackUrl = isOwnerPreview ? undefined : `/api/c/${safeToken}/track`;
 const brand = resolveBrand(workspace);
-const studioName = resolveStudioName(workspace);
 const studioLegalName = workspace.legalName?.trim() || null;
 const studioPhotographerName = workspace.photographerName?.trim() || null;
 const studioEmail = workspace.contactEmail?.trim() || null;
@@ -143,6 +163,7 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
         isOwnerPreview && (
           <p class="mb-6 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-xs text-[var(--color-ink-muted)]">
             Studio preview — your visits and clicks here are not tracked.
+            {isPortalExpired ? " (Note: this client link is currently expired for visitors.)" : ""}
           </p>
         )
       }

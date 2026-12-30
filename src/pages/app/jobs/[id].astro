@@ -13,6 +13,7 @@ import {
   assessJobDeletionRisk,
   getJobForWorkspace,
   inferActiveJobStatus,
+  isClientPortalExpired,
 } from "../../../lib/jobs";
 import { formatCents } from "../../../lib/money";
 import { resolveError, resolveNotice } from "../../../lib/notices";
@@ -51,6 +52,15 @@ const portalUrl = new URL(
   env.APP_URL,
 ).toString();
 const previewPortalUrl = `${portalUrl}?preview=1`;
+const portalExpired = isClientPortalExpired(job);
+const portalExpiresLabel = job.clientTokenExpiresAt
+  ? job.clientTokenExpiresAt.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: workspace.timezone,
+    })
+  : null;
 const balance = balanceDueCents(job.packageTotalCents, job.payments);
 const awaitingSelection = isAwaitingProposalSelection(job);
 const notice = resolveNotice(Astro.url.searchParams.get("notice"));
@@ -339,6 +349,35 @@ function eventDotClass(tone: "neutral" | "accent" | "success" | "warn"): string 
         <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
           Preview opens without counting as a client view. Regenerating immediately revokes the previous link.
         </p>
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-ink-muted)]">
+          {portalExpired ? (
+            <span class="rounded-md bg-rose-100 px-2 py-0.5 font-semibold text-rose-900">
+              Link expired{portalExpiresLabel ? ` (${portalExpiresLabel})` : ""}
+            </span>
+          ) : portalExpiresLabel ? (
+            <span class="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+              Expires {portalExpiresLabel}
+            </span>
+          ) : (
+            <span>Auto-expires 90 days after job completion</span>
+          )}
+          <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}`} class="inline">
+            <input type="hidden" name="action" value="set_portal_expiry" />
+            <input type="hidden" name="mode" value={portalExpired ? "extend_90" : "expire_now"} />
+            <button type="submit" class="font-semibold text-[var(--color-accent)] hover:underline">
+              {portalExpired ? "Re-enable for 90 days" : "Expire now"}
+            </button>
+          </form>
+          {portalExpiresLabel && !portalExpired && (
+            <form method="POST" action={`/api/jobs/${encodeURIComponent(job.id)}`} class="inline">
+              <input type="hidden" name="action" value="set_portal_expiry" />
+              <input type="hidden" name="mode" value="extend_90" />
+              <button type="submit" class="font-semibold text-[var(--color-accent)] hover:underline">
+                Extend 90d
+              </button>
+            </form>
+          )}
+        </div>
       </div>
 
       <div class="rounded-lg border border-[var(--color-line)] bg-white p-4">

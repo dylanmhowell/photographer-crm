@@ -1,12 +1,14 @@
 import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { workspaces, type ExternalIcalFeed } from "../../../db/schema";
+import { extractSafeHostLabel } from "../../../lib/crypto";
+import { encryptIcalFeedUrl } from "../../../lib/google-calendar";
 import { createId } from "../../../lib/id";
 import { requirePhotographer } from "../../../lib/request";
 import { sanitizePublicHttpsUrl } from "../../../lib/security";
 
 export const POST: APIRoute = async (context) => {
-  const { user, workspace, db } = await requirePhotographer(context);
+  const { user, workspace, db, env } = await requirePhotographer(context);
   if (!user || !workspace) {
     return context.redirect("/login");
   }
@@ -69,9 +71,15 @@ export const POST: APIRoute = async (context) => {
       return context.redirect("/app/scheduling?notice=invalid_ical_url");
     }
     const existing = workspace.externalIcalUrls ?? [];
+    const urlEnc = await encryptIcalFeedUrl(safeUrl, env);
     const nextFeeds: ExternalIcalFeed[] = [
       ...existing.slice(0, 9),
-      { id: createId(), label, url: safeUrl },
+      {
+        id: createId(),
+        label,
+        urlEnc,
+        host: extractSafeHostLabel(safeUrl),
+      },
     ];
     update.externalIcalUrls = nextFeeds;
   }

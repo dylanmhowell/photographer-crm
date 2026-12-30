@@ -2,24 +2,33 @@ import type { APIRoute } from "astro";
 import {
   applyProposalSelection,
   getJobByClientToken,
+  isClientPortalExpired,
 } from "../../../../lib/jobs";
 import { getAppContext } from "../../../../lib/request";
-import { checkRateLimit, getClientIp } from "../../../../lib/security";
+import { checkEdgeRateLimit, getClientIp } from "../../../../lib/security";
 
 export const POST: APIRoute = async (context) => {
   const token = context.params.token!;
   const safeToken = encodeURIComponent(token);
 
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`portal:proposal:${ip}:${token}`, 20, 10 * 60_000);
+  const { db, kv } = await getAppContext(context);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `portal:proposal:${ip}:${token}`,
+    20,
+    10 * 60_000,
+  );
   if (!rate.allowed) {
     return context.redirect(`/c/${safeToken}?notice=rate_limited`);
   }
 
-  const { db } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
   if (!job || !job.workspace || !job.client) {
     return new Response("Not found", { status: 404 });
+  }
+  if (isClientPortalExpired(job)) {
+    return new Response("Link expired", { status: 410 });
   }
 
   if (job.status === "cancelled" || job.status === "completed") {

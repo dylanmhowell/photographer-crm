@@ -1,18 +1,22 @@
 ---
 import PublicLayout from "../layouts/PublicLayout.astro";
+import TurnstileWidget from "../components/TurnstileWidget.astro";
 import { resolveError } from "../lib/notices";
 import { getAppBrand, requirePhotographer } from "../lib/request";
+import { isTurnstileConfigured } from "../lib/turnstile";
 import { isSignupOpen } from "../lib/workspace";
 
 const appBrand = await getAppBrand();
 
-const { user, workspace, db, env } = await requirePhotographer(Astro);
+const { user, workspace, mfaPending, db, env } = await requirePhotographer(Astro);
+if (mfaPending) return Astro.redirect("/login/mfa");
 if (user && workspace) return Astro.redirect("/app");
 
 if (!(await isSignupOpen(db, env))) {
   return Astro.redirect("/login?error=signup_closed");
 }
 
+const turnstileSiteKey = isTurnstileConfigured(env) ? env.TURNSTILE_SITE_KEY!.trim() : null;
 const error = resolveError(Astro.url.searchParams.get("error"));
 ---
 
@@ -61,6 +65,7 @@ const error = resolveError(Astro.url.searchParams.get("error"));
           autocomplete="new-password"
         />
       </div>
+      <TurnstileWidget siteKey={turnstileSiteKey} />
       <button class="btn btn-primary" type="submit">Create account</button>
     </form>
 

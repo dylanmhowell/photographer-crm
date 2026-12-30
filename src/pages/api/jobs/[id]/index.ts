@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { jobs } from "../../../../db/schema";
 import {
   assessJobDeletionRisk,
+  computeCompletedPortalExpiry,
   getJobForWorkspace,
   isStrongDeleteConfirmed,
   resolveJobStatusAction,
@@ -41,9 +42,19 @@ export const POST: APIRoute = async (context) => {
         );
       }
       if (transition.changed) {
+        const nextTokenExpiresAt =
+          action === "complete"
+            ? (job.clientTokenExpiresAt ?? computeCompletedPortalExpiry(job, now))
+            : action === "reopen"
+              ? null
+              : job.clientTokenExpiresAt;
         await db
           .update(jobs)
-          .set({ status: transition.nextStatus, updatedAt: now })
+          .set({
+            status: transition.nextStatus,
+            clientTokenExpiresAt: nextTokenExpiresAt,
+            updatedAt: now,
+          })
           .where(and(eq(jobs.id, job.id), eq(jobs.workspaceId, workspace.id)));
       }
       const notice =
@@ -53,6 +64,23 @@ export const POST: APIRoute = async (context) => {
             ? "job_marked_cancelled"
             : "job_reopened";
       return context.redirect(`/app/jobs/${safeJobId}?notice=${notice}`);
+    }
+
+    case "set_portal_expiry": {
+      const mode = String(form.get("mode") ?? "").trim();
+      let nextExpiry: Date | null = job.clientTokenExpiresAt;
+      if (mode === "expire_now") {
+        nextExpiry = now;
+      } else if (mode === "extend_90") {
+        nextExpiry = new Date(now.getTime() + 90 * 86_400_000);
+      } else if (mode === "clear") {
+        nextExpiry = null;
+      }
+      await db
+        .update(jobs)
+        .set({ clientTokenExpiresAt: nextExpiry, updatedAt: now })
+        .where(and(eq(jobs.id, job.id), eq(jobs.workspaceId, workspace.id)));
+      return context.redirect(`/app/jobs/${safeJobId}?notice=portal_expiry_updated`);
     }
 
     case "delete": {

@@ -29,6 +29,11 @@ export type CreateJobInput = {
   packageId: string;
   /** Optional existing client id in this workspace to attach the job to */
   existingClientId?: string;
+  /**
+   * When true (e.g. unauthenticated public booking forms), never overwrite an
+   * existing client's stored name, email, or phone number.
+   */
+  preserveExistingClient?: boolean;
   clientName: string;
   clientEmail: string;
   secondaryName?: string;
@@ -60,6 +65,7 @@ async function upsertJobClient(
   input: {
     workspaceId: string;
     existingClientId?: string;
+    preserveExistingClient?: boolean;
     clientName: string;
     clientEmail: string;
     secondaryName?: string;
@@ -75,6 +81,10 @@ async function upsertJobClient(
       ),
     });
     if (!existingClient) throw new Error("Client not found");
+    if (input.preserveExistingClient) {
+      // Never allow unauthenticated public forms to overwrite an existing client's record.
+      return existingClient.id;
+    }
     await db
       .update(clients)
       .set({
@@ -525,4 +535,33 @@ export function isStrongDeleteConfirmed(
 ): boolean {
   if (!risk.requiresStrongConfirmation) return true;
   return input.acknowledged && input.confirmText.trim().toUpperCase() === "DELETE";
+}
+
+/** Default days a client portal link remains active after a job is marked completed. */
+export const DEFAULT_COMPLETED_PORTAL_EXPIRY_DAYS = 90;
+
+/**
+ * Compute the automatic portal expiration timestamp when a job is completed.
+ * Preserves access for at least 90 days (or through `galleryExpiresAt` if later).
+ */
+export function computeCompletedPortalExpiry(
+  job: { galleryExpiresAt?: Date | null },
+  now = new Date(),
+): Date {
+  const defaultExpiry = new Date(
+    now.getTime() + DEFAULT_COMPLETED_PORTAL_EXPIRY_DAYS * 86_400_000,
+  );
+  if (job.galleryExpiresAt && job.galleryExpiresAt.getTime() > defaultExpiry.getTime()) {
+    return job.galleryExpiresAt;
+  }
+  return defaultExpiry;
+}
+
+/** Return true when a job's public client portal link has expired. */
+export function isClientPortalExpired(
+  job: { clientTokenExpiresAt?: Date | null },
+  now = new Date(),
+): boolean {
+  if (!job.clientTokenExpiresAt) return false;
+  return job.clientTokenExpiresAt.getTime() <= now.getTime();
 }

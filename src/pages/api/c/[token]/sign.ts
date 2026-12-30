@@ -2,11 +2,15 @@ import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { jobs } from "../../../../db/schema";
-import { getJobByClientToken } from "../../../../lib/jobs";
+import { sendSignedContractCopy } from "../../../../lib/contracts";
+import {
+  getJobByClientToken,
+  isClientPortalExpired,
+} from "../../../../lib/jobs";
 import { isAwaitingProposalSelection } from "../../../../lib/proposals";
 import { getAppContext } from "../../../../lib/request";
 import {
-  checkRateLimit,
+  checkEdgeRateLimit,
   getClientIp,
   sha256Hex,
 } from "../../../../lib/security";
@@ -19,14 +23,20 @@ export const POST: APIRoute = async (context) => {
   const safeToken = encodeURIComponent(token);
 
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`portal:sign:${ip}:${token}`, 10, 10 * 60_000);
+  const { db, env, kv } = await getAppContext(context);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `portal:sign:${ip}:${token}`,
+    10,
+    10 * 60_000,
+  );
   if (!rate.allowed) {
     return context.redirect(`/c/${safeToken}?notice=rate_limited`);
   }
 
-  const { db } = await getAppContext(context);
   const job = await getJobByClientToken(db, token);
   if (!job) return new Response("Not found", { status: 404 });
+  if (isClientPortalExpired(job)) return new Response("Link expired", { status: 410 });
 
   if (job.status === "cancelled") {
     return context.redirect(`/c/${safeToken}?notice=job_cancelled`);
@@ -53,16 +63,17 @@ export const POST: APIRoute = async (context) => {
     context.request.headers.get("user-agent")?.trim().slice(0, 512) || null;
   const contractHash = await sha256Hex(job.contractBody ?? "");
 
+  const signedAt = new Date();
   await db
     .update(jobs)
     .set({
-      clientSignedAt: new Date(),
+      clientSignedAt: signedAt,
       clientSignatureName: parsed.data,
       clientSignatureIp: ip,
       clientSignatureUserAgent: userAgent,
       clientSignatureContractHash: contractHash,
       status: job.status === "lead" ? "proposal" : job.status,
-      updatedAt: new Date(),
+      updatedAt: signedAt,
     })
     .where(eq(jobs.id, job.id));
 
@@ -77,6 +88,21 @@ export const POST: APIRoute = async (context) => {
     });
   } catch (err) {
     console.error("Failed to log contract_signed event", err);
+  }
+
+  if (job.workspace && job.client) {
+    await sendSignedContractCopy(db, env, {
+      workspace: job.workspace,
+      job: {
+        ...job,
+        client: job.client,
+        clientSignedAt: signedAt,
+        clientSignatureName: parsed.data,
+        clientSignatureIp: ip,
+        clientSignatureContractHash: contractHash,
+      },
+      stage: "client_signed",
+    });
   }
 
   return context.redirect(`/c/${safeToken}?notice=contract_signed`);

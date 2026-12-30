@@ -1,7 +1,16 @@
 import type { ExternalIcalFeed } from "../db/schema";
+import {
+  decryptAppSecret,
+  decryptScopedSecret,
+  encryptAppSecret,
+  encryptScopedSecret,
+} from "./crypto";
 import type { AppEnv } from "./env";
 import { parseIcsBusyIntervals, type BusyInterval } from "./ical";
 import { fetchPublicHttps, sanitizePublicHttpsUrl } from "./security";
+
+const GOOGLE_TOKEN_SCOPE = "google-calendar-token";
+const ICAL_FEED_SCOPE = "ical-feed-url";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -49,80 +58,47 @@ export function buildGoogleOAuthUrl(
   return url.toString();
 }
 
-// --- AES-256-GCM encryption for refresh tokens at rest ---
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-const tokenKeyCache = new Map<string, Promise<CryptoKey>>();
-
-function deriveTokenKey(secret: string): Promise<CryptoKey> {
-  let cached = tokenKeyCache.get(secret);
-  if (!cached) {
-    if (tokenKeyCache.size >= 8) tokenKeyCache.clear();
-    cached = (async () => {
-      const digest = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(`simple-crm:google-calendar-token:v1:${secret}`),
-      );
-      return crypto.subtle.importKey(
-        "raw",
-        digest,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["encrypt", "decrypt"],
-      );
-    })();
-    tokenKeyCache.set(secret, cached);
-  }
-  return cached;
-}
+// --- AES-256-GCM encryption for refresh tokens & iCal URLs at rest ---
 
 export async function encryptSecretToken(
   plaintext: string,
-  cookieSecret: string,
+  secretOrEnv:
+    | string
+    | Pick<AppEnv, "NEON_AUTH_COOKIE_SECRET" | "TOKEN_ENCRYPTION_KEY">,
 ): Promise<string> {
-  const key = await deriveTokenKey(cookieSecret);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    new TextEncoder().encode(plaintext),
-  );
-  return `v1.${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(encrypted))}`;
+  if (typeof secretOrEnv === "string") {
+    return encryptScopedSecret(plaintext, secretOrEnv, GOOGLE_TOKEN_SCOPE);
+  }
+  return encryptAppSecret(plaintext, secretOrEnv, GOOGLE_TOKEN_SCOPE);
 }
 
 export async function decryptSecretToken(
   encoded: string,
-  cookieSecret: string,
+  secretOrEnv:
+    | string
+    | Pick<AppEnv, "NEON_AUTH_COOKIE_SECRET" | "TOKEN_ENCRYPTION_KEY">,
 ): Promise<string | null> {
-  const parts = encoded.split(".");
-  if (parts.length !== 3 || parts[0] !== "v1") return null;
-  try {
-    const key = await deriveTokenKey(cookieSecret);
-    const iv = base64ToBytes(parts[1]!);
-    const ciphertext = base64ToBytes(parts[2]!);
-    const decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as BufferSource },
-      key,
-      ciphertext as BufferSource,
-    );
-    return new TextDecoder().decode(decrypted);
-  } catch {
-    return null;
+  if (typeof secretOrEnv === "string") {
+    return decryptScopedSecret(encoded, secretOrEnv, GOOGLE_TOKEN_SCOPE);
   }
+  return decryptAppSecret(encoded, secretOrEnv, GOOGLE_TOKEN_SCOPE);
+}
+
+export async function encryptIcalFeedUrl(
+  url: string,
+  env: Pick<AppEnv, "NEON_AUTH_COOKIE_SECRET" | "TOKEN_ENCRYPTION_KEY">,
+): Promise<string> {
+  return encryptAppSecret(url, env, ICAL_FEED_SCOPE);
+}
+
+export async function resolveIcalFeedUrl(
+  feed: ExternalIcalFeed,
+  env: Pick<AppEnv, "NEON_AUTH_COOKIE_SECRET" | "TOKEN_ENCRYPTION_KEY">,
+): Promise<string | null> {
+  if (feed.urlEnc) {
+    return decryptAppSecret(feed.urlEnc, env, ICAL_FEED_SCOPE);
+  }
+  return feed.url ?? null;
 }
 
 export async function exchangeGoogleCodeForTokens(
@@ -211,7 +187,10 @@ export async function getWorkspaceGoogleAccessToken(
   workspace: { googleCalendarRefreshTokenEnc?: string | null },
   env: Pick<
     AppEnv,
-    "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "NEON_AUTH_COOKIE_SECRET"
+    | "GOOGLE_CLIENT_ID"
+    | "GOOGLE_CLIENT_SECRET"
+    | "NEON_AUTH_COOKIE_SECRET"
+    | "TOKEN_ENCRYPTION_KEY"
   >,
 ): Promise<string | null> {
   const enc = workspace.googleCalendarRefreshTokenEnc;
@@ -228,7 +207,7 @@ export async function getWorkspaceGoogleAccessToken(
   if (inflight) return inflight;
 
   const promise = (async () => {
-    const refreshToken = await decryptSecretToken(enc, env.NEON_AUTH_COOKIE_SECRET);
+    const refreshToken = await decryptSecretToken(enc, env);
     if (!refreshToken) return null;
     const refreshed = await refreshGoogleAccessToken(env, refreshToken);
     if (!refreshed) return null;
@@ -461,7 +440,10 @@ export async function getExternalBusyIntervals(
   },
   env: Pick<
     AppEnv,
-    "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "NEON_AUTH_COOKIE_SECRET"
+    | "GOOGLE_CLIENT_ID"
+    | "GOOGLE_CLIENT_SECRET"
+    | "NEON_AUTH_COOKIE_SECRET"
+    | "TOKEN_ENCRYPTION_KEY"
   >,
   rangeStart: Date,
   rangeEnd: Date,
@@ -498,7 +480,8 @@ export async function getExternalBusyIntervals(
   for (const feed of feeds) {
     tasks.push(
       (async () => {
-        const text = await fetchIcsFeedText(feed.url);
+        const resolvedUrl = await resolveIcalFeedUrl(feed, env);
+        const text = resolvedUrl ? await fetchIcsFeedText(resolvedUrl) : null;
         if (!text) {
           warnings.push(`Could not reach iCal feed "${feed.label}".`);
           return;

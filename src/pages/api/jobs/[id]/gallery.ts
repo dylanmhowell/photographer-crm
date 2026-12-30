@@ -7,7 +7,10 @@ import {
   resolveGalleryProvider,
   sendGalleryReadyNotifications,
 } from "../../../../lib/galleries";
-import { getJobForWorkspace } from "../../../../lib/jobs";
+import {
+  computeCompletedPortalExpiry,
+  getJobForWorkspace,
+} from "../../../../lib/jobs";
 import { requirePhotographer } from "../../../../lib/request";
 import { sanitizePublicHttpsUrl } from "../../../../lib/security";
 
@@ -160,10 +163,12 @@ export const POST: APIRoute = async (context) => {
 
   const isSharing = data.action === "share";
   const nextSharedAt = isSharing ? (job.gallerySharedAt ?? now) : job.gallerySharedAt;
-  const nextStatus =
-    isSharing && data.markCompleted && job.status === "booked"
-      ? "completed"
-      : job.status;
+  const completingJob = isSharing && data.markCompleted && job.status === "booked";
+  const nextStatus = completingJob ? "completed" : job.status;
+  const nextTokenExpiresAt = completingJob
+    ? (job.clientTokenExpiresAt ??
+      computeCompletedPortalExpiry({ galleryExpiresAt: parsedExpiry }, now))
+    : job.clientTokenExpiresAt;
 
   await db
     .update(jobs)
@@ -177,6 +182,7 @@ export const POST: APIRoute = async (context) => {
       galleryExpiresAt: parsedExpiry,
       galleryRequireFullPayment: data.galleryRequireFullPayment,
       gallerySharedAt: nextSharedAt,
+      clientTokenExpiresAt: nextTokenExpiresAt,
       status: nextStatus,
       updatedAt: now,
     })

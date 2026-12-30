@@ -5,8 +5,9 @@ import {
   seedDemoWorkspaceData,
 } from "../../../lib/demo";
 import { isDemoLoginEnabled } from "../../../lib/env";
+import { clearMfaVerifiedCookie } from "../../../lib/mfa";
 import { getAppContext } from "../../../lib/request";
-import { checkRateLimit, getClientIp } from "../../../lib/security";
+import { checkEdgeRateLimit, getClientIp } from "../../../lib/security";
 import { ensureWorkspaceForUser } from "../../../lib/workspace";
 
 type AuthUserLike = { id: string; name?: string | null; email?: string | null };
@@ -17,15 +18,16 @@ type AuthResultLike = {
 
 export const POST: APIRoute = async (context) => {
   const ip = getClientIp(context.request);
-  const rate = checkRateLimit(`auth:demo:${ip}`, 20, 15 * 60_000);
+  const { env, db, kv } = await getAppContext(context);
+  const rate = await checkEdgeRateLimit(kv, `auth:demo:${ip}`, 20, 15 * 60_000);
   if (!rate.allowed) {
     return context.redirect("/login?error=rate_limited");
   }
 
-  const { env, db } = await getAppContext(context);
   if (!isDemoLoginEnabled(env)) {
     return context.redirect("/login?error=demo_disabled");
   }
+  clearMfaVerifiedCookie(context);
 
   const email = env.DEMO_EMAIL!.trim();
   const password = env.DEMO_PASSWORD!;

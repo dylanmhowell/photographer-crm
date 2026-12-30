@@ -2,7 +2,10 @@ import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { jobs } from "../../../../db/schema";
 import { isGalleryLockedByPayment } from "../../../../lib/galleries";
-import { getJobByClientToken } from "../../../../lib/jobs";
+import {
+  getJobByClientToken,
+  isClientPortalExpired,
+} from "../../../../lib/jobs";
 import { getAppContext } from "../../../../lib/request";
 import { checkRateLimit, getClientIp, sanitizePublicHttpsUrl } from "../../../../lib/security";
 
@@ -27,6 +30,9 @@ export const GET: APIRoute = async (context) => {
 
   if (!job || job.status === "cancelled" || !job.gallerySharedAt || !job.galleryUrl) {
     return new Response("Gallery not available", { status: 404 });
+  }
+  if (isClientPortalExpired(job)) {
+    return new Response("Gallery link expired", { status: 410 });
   }
 
   if (isGalleryLockedByPayment(job)) {

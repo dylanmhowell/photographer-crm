@@ -4,7 +4,17 @@ export type AppEnv = AppBrandEnv & {
   DATABASE_URL: string;
   NEON_AUTH_BASE_URL: string;
   NEON_AUTH_COOKIE_SECRET: string;
+  /** Optional dedicated 32+ char key for AES-256-GCM encryption at rest (OAuth, iCal, MFA). */
+  TOKEN_ENCRYPTION_KEY?: string;
   APP_URL: string;
+  /** Optional Cloudflare Turnstile keys for bot protection on forms & login */
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  /** Optional Bearer secret allowing Zapier/Make JSON posts to /api/intake when Turnstile is on */
+  INTAKE_WEBHOOK_SECRET?: string;
+  /** Optional Cloudflare Access JWT verification (e.g. yourteam.cloudflareaccess.com + AUD tag) */
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
   RESEND_API_KEY?: string;
   /** Signing secret from Resend Webhooks (whsec_...) for /api/webhooks/resend */
   RESEND_WEBHOOK_SECRET?: string;
@@ -118,7 +128,13 @@ export function readEnv(
     DATABASE_URL: databaseUrl,
     NEON_AUTH_BASE_URL: authBaseUrl,
     NEON_AUTH_COOKIE_SECRET: cookieSecret,
+    TOKEN_ENCRYPTION_KEY: merged.TOKEN_ENCRYPTION_KEY,
     APP_URL: appUrl,
+    TURNSTILE_SITE_KEY: merged.TURNSTILE_SITE_KEY,
+    TURNSTILE_SECRET_KEY: merged.TURNSTILE_SECRET_KEY,
+    INTAKE_WEBHOOK_SECRET: merged.INTAKE_WEBHOOK_SECRET,
+    CF_ACCESS_TEAM_DOMAIN: merged.CF_ACCESS_TEAM_DOMAIN,
+    CF_ACCESS_AUD: merged.CF_ACCESS_AUD,
     RESEND_API_KEY: merged.RESEND_API_KEY,
     RESEND_WEBHOOK_SECRET: merged.RESEND_WEBHOOK_SECRET,
     EMAIL_FROM: merged.EMAIL_FROM ?? "Simple CRM <onboarding@resend.dev>",

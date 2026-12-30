@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { jobs } from "../../../../db/schema";
+import { isClientPortalExpired } from "../../../../lib/jobs";
 import { getAppContext } from "../../../../lib/request";
 import { checkRateLimit, getClientIp } from "../../../../lib/security";
 import {
@@ -46,11 +47,14 @@ export const POST: APIRoute = async (context) => {
   const { db, env } = await getAppContext(context);
   const job = await db.query.jobs.findFirst({
     where: eq(jobs.clientToken, token),
-    columns: { id: true, workspaceId: true },
+    columns: { id: true, workspaceId: true, clientTokenExpiresAt: true },
     with: { workspace: { columns: { ownerUserId: true } } },
   });
   if (!job || !job.workspace) {
     return new Response(null, { status: 404 });
+  }
+  if (isClientPortalExpired(job)) {
+    return new Response(null, { status: 410 });
   }
 
   if (await isWorkspaceOwnerRequest(context, env, job.workspace.ownerUserId)) {
