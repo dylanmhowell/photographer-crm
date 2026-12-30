@@ -178,6 +178,7 @@ export const POST: APIRoute = async (context) => {
         jobId: jobId ?? undefined,
         kind: "booking_confirmation",
         to: booking.clientEmail,
+        replyTo: workspace.contactEmail,
         subject: `Confirmed: ${booking.bookingType?.name ?? "Booking"} with ${studioName} (${formatDateHeadingInTz(startsAt, timeZone)})`,
         html: wrapBrandedEmailHtml({
           brand,

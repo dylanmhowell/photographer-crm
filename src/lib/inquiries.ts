@@ -834,6 +834,7 @@ ${brandedPortalLink(reviewUrl, "Review & send reply", brand.accentColor)}`;
       workspaceId: workspace.id,
       kind: "inquiry_notification",
       to: workspace.contactEmail,
+      replyTo: inquiry.email,
       subject: `New inquiry: ${inquiry.name}${dateLabel ? ` — ${dateLabel}` : ""}`,
       html: wrapBrandedEmailHtml({ brand, studioName: resolveStudioName(workspace), bodyHtml }),
     });
@@ -898,6 +899,7 @@ export async function sendInquiryReply(opts: {
       jobId: inquiry.jobId ?? undefined,
       kind: "inquiry_reply",
       to: inquiry.email,
+      replyTo: workspace.contactEmail,
       subject: opts.subject,
       html,
     });

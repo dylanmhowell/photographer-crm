@@ -891,6 +891,7 @@ ${portalUrl ? brandedPortalLink(portalUrl, "Continue to contract & payment", bra
           jobId: resolvedJobId ?? undefined,
           kind: status === "confirmed" ? "booking_confirmation" : "booking_request",
           to: opts.clientEmail,
+          replyTo: workspace.contactEmail,
           subject: clientSubject,
           html: wrapBrandedEmailHtml({
             brand,
@@ -929,6 +930,7 @@ ${brandedPortalLink(manageUrl, status === "confirmed" ? "View in Scheduling" : "
             jobId: resolvedJobId ?? undefined,
             kind: status === "confirmed" ? "booking_confirmation" : "booking_request",
             to: workspace.contactEmail!,
+            replyTo: opts.clientEmail,
             subject: studioSubject,
             html: wrapBrandedEmailHtml({
               brand,

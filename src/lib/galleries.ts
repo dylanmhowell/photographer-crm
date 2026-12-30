@@ -481,6 +481,7 @@ export async function sendGalleryReadyNotifications(
         jobId: job.id,
         kind: "gallery_ready",
         to,
+        replyTo: workspace.contactEmail,
         subject,
         html,
       });

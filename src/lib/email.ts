@@ -8,6 +8,22 @@ function sanitizeResendTagValue(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 256) || "unknown";
 }
 
+function sanitizeReplyTo(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || /[\r\n]/.test(trimmed) || !trimmed.includes("@")) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+export function resolveEmailReplyTo(
+  explicit?: string | null,
+  fallback?: string | null,
+): string | undefined {
+  return sanitizeReplyTo(explicit) ?? sanitizeReplyTo(fallback);
+}
+
 export type EmailAttachment = {
   filename: string;
   /** UTF-8 string or base64 content (when base64 = true) */
@@ -34,6 +50,7 @@ export async function sendEmail(
     to: string;
     subject: string;
     html: string;
+    replyTo?: string | null;
     attachments?: EmailAttachment[];
   },
 ): Promise<{ id: string; providerMessageId: string | null; sent: boolean }> {
@@ -52,6 +69,8 @@ export async function sendEmail(
       tags.push({ name: "job_id", value: sanitizeResendTagValue(opts.jobId) });
     }
 
+    const replyTo = resolveEmailReplyTo(opts.replyTo, env.EMAIL_REPLY_TO);
+
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -61,6 +80,7 @@ export async function sendEmail(
       body: JSON.stringify({
         from: env.EMAIL_FROM,
         to: [opts.to],
+        ...(replyTo ? { reply_to: replyTo } : {}),
         subject: opts.subject,
         html: opts.html,
         tags,
