@@ -116,6 +116,12 @@ export type ExternalIcalFeed = {
 export type SecurityEventType =
   | "sign_in_success"
   | "sign_in_failed"
+  | "account_created"
+  | "password_changed"
+  | "password_change_failed"
+  | "password_reset"
+  | "session_revoked"
+  | "other_sessions_revoked"
   | "mfa_verified"
   | "mfa_failed"
   | "mfa_enabled"

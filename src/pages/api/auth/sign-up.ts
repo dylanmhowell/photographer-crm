@@ -1,6 +1,8 @@
 import type { APIRoute } from "astro";
 import { z } from "zod";
+import { readSessionId } from "../../../lib/account-security";
 import { withNeonAuthContext } from "../../../lib/auth";
+import { recordSecurityEvent } from "../../../lib/mfa";
 import { getAppContext } from "../../../lib/request";
 import { checkEdgeRateLimit, getClientIp } from "../../../lib/security";
 import { verifyTurnstileToken } from "../../../lib/turnstile";
@@ -84,6 +86,14 @@ export const POST: APIRoute = async (context) => {
           await auth.signOut().catch(() => {});
           throw new Error("signup_closed");
         }
+        const sessionId = await readSessionId(auth);
+        await recordSecurityEvent(db, {
+          workspaceId: workspace.id,
+          userId: user.id,
+          type: "account_created",
+          request: context.request,
+          metadata: sessionId ? { sessionId } : undefined,
+        });
       }
     });
     return context.redirect("/app");

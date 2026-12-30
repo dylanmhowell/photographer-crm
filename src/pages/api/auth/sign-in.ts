@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { userMfa, workspaces } from "../../../db/schema";
+import { readSessionId } from "../../../lib/account-security";
 import { withNeonAuthContext } from "../../../lib/auth";
 import { isDemoUserEmail } from "../../../lib/env";
 import {
@@ -51,6 +52,7 @@ export const POST: APIRoute = async (context) => {
 
   try {
     let signedInUser: { id: string; email: string } | null = null;
+    let sessionId: string | null = null;
     await withNeonAuthContext(context, env, async (auth) => {
       const result = (await auth.signIn.email(parsed.data)) as {
         data?: { user?: { id?: string; email?: string } | null } | null;
@@ -75,6 +77,7 @@ export const POST: APIRoute = async (context) => {
           };
         }
       }
+      sessionId = await readSessionId(auth);
     });
 
     if (signedInUser) {
@@ -106,6 +109,7 @@ export const POST: APIRoute = async (context) => {
         type: "sign_in_success",
         ip,
         userAgent: ua,
+        metadata: sessionId ? { sessionId } : undefined,
       });
 
       if (mfaRow?.enabledAt) {
