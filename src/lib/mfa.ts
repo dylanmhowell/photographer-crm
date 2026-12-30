@@ -69,22 +69,34 @@ export function formatTotpSecretForDisplay(secret: string): string {
   return secret.replace(/(.{4})/g, "$1 ").trim();
 }
 
+/**
+ * Percent-encode an otpauth label part, truncating on a character boundary so the
+ * encoded result fits `maxEncodedLength`. Colons separate issuer from account in
+ * the Key URI Format, so they are not allowed inside either part.
+ */
+function encodeOtpAuthLabelPart(raw: string, fallback: string, maxEncodedLength: number): string {
+  const cleaned = raw.toWellFormed().replace(/[:\s]+/g, " ").trim() || fallback;
+  let kept = "";
+  for (const ch of cleaned) {
+    if (encodeURIComponent(kept + ch).length > maxEncodedLength) break;
+    kept += ch;
+  }
+  return encodeURIComponent(kept.trim());
+}
+
 export function buildOtpAuthUri(opts: {
   issuer: string;
   accountName: string;
   secret: string;
 }): string {
-  const issuer = opts.issuer.trim().slice(0, 60) || "Simple CRM";
-  const account = opts.accountName.trim().slice(0, 120) || "studio";
-  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(account)}`;
-  const params = new URLSearchParams({
-    secret: opts.secret,
-    issuer,
-    algorithm: "SHA1",
-    digits: String(TOTP_DIGITS),
-    period: String(TOTP_STEP_SECONDS),
-  });
-  return `otpauth://totp/${label}?${params.toString()}`;
+  // These limits keep the URI under 400 bytes, within the QR encoder's capacity.
+  const issuer = encodeOtpAuthLabelPart(opts.issuer, "Simple CRM", 90);
+  const account = encodeOtpAuthLabelPart(opts.accountName, "studio", 120);
+  // encodeURIComponent (unlike URLSearchParams) encodes spaces as %20, as the Key URI Format expects.
+  return (
+    `otpauth://totp/${issuer}:${account}?secret=${encodeURIComponent(opts.secret)}` +
+    `&issuer=${issuer}&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_STEP_SECONDS}`
+  );
 }
 
 export async function generateTotpCodeForStep(

@@ -224,8 +224,8 @@ const postureItems = [
             Two-factor authentication is disabled for the shared demo account.
           </p>
         ) : mfaPendingSetup && pendingQrSvg && pendingSecretDisplay ? (
-          <div class="grid gap-5 rounded-xl border border-[var(--color-line)] bg-white p-4 sm:grid-cols-[200px_1fr]">
-            <div class="mx-auto w-48 overflow-hidden rounded-lg border border-[var(--color-line)] bg-white p-2">
+          <div class="grid gap-5 rounded-xl border border-[var(--color-line)] bg-white p-4 sm:grid-cols-[240px_1fr]">
+            <div class="mx-auto w-full max-w-60 self-start overflow-hidden rounded-lg border border-[var(--color-line)] bg-white">
               <div set:html={pendingQrSvg} />
             </div>
             <div class="space-y-4">
