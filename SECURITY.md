@@ -15,7 +15,8 @@ Simple CRM ships with strict security headers, CSRF checks, SSRF protections, fa
    - Optionally place **Cloudflare Zero Trust Access** in front of `/app*`, `/login*`, `/signup*`, and `/api/auth/*`, and set `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_AUD` so the Worker verifies `Cf-Access-Jwt-Assertion` even on direct origin hits.
 2. **Lock down Neon Auth:**
    - Keep `ALLOW_SIGNUP=false` (default) and disable public sign-up and `localhost` origins in Neon Auth once your studio owner account is created.
-   - Enable session revocation on password reset in Neon Auth settings.
+   - Enable session revocation on password reset in Neon Auth settings (`neon neon-auth config email-password update --revoke-sessions-on-password-reset`). It is off by default and set per branch. The app's own reset form also tries to end every session, but only this setting guarantees it, including for resets made directly against Neon Auth.
+   - Configure a custom SMTP provider in Neon Auth so password reset codes come from your own domain. Resend users can follow [Neon's Resend SMTP guide](https://neon.com/docs/guides/resend).
 3. **Separate runtime & migration database roles (and isolate demos):**
    - Run `scripts/create-app-db-role.sql` to grant a restricted `crm_app` role (`SELECT, INSERT, UPDATE, DELETE` only) and use it for the Worker's `DATABASE_URL`. Keep `neondb_owner` solely for `npm run db:push`.
    - If you run a public demo, host it in a **separate Neon project** so demo credentials never share a project or owner password with production.
@@ -31,3 +32,28 @@ Simple CRM ships with strict security headers, CSRF checks, SSRF protections, fa
      ```bash
      openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_ENCRYPTION_KEY -in crm-backup.sql.gz.enc | gunzip > restore.sql
      ```
+
+## Recovering Account Access
+
+- **Forgotten password:** Use **Forgot password?** on the sign-in page. Neon Auth emails a one-time code. Resetting the password signs out other devices and leaves 2FA enabled.
+- **Suspicious sign-in:** Open **Settings → Security & 2FA** and change your password, which signs out all other devices. You can also sign out devices individually there.
+- **Lost authenticator:** Sign in with one of your backup recovery codes, then turn 2FA off and set it up again.
+
+### Lost both the authenticator and the recovery codes
+
+There is no in-app bypass. The operator of the deployment can remove 2FA by running this in the Neon SQL Editor as the database owner:
+
+```sql
+DELETE FROM public.user_mfa
+WHERE user_id = (SELECT id::text FROM neon_auth."user" WHERE email = 'owner@example.com');
+
+-- End any existing sessions for that account.
+DELETE FROM neon_auth.session
+WHERE "userId" = (SELECT id FROM neon_auth."user" WHERE email = 'owner@example.com');
+```
+
+Then sign in and enroll a new authenticator.
+
+### Do not delete and recreate the user
+
+Each workspace is tied to its owner's Neon Auth user ID (`workspaces.owner_user_id`). Deleting that user and signing up again creates a new ID with no access to the workspace. Reset the password on the existing user instead.

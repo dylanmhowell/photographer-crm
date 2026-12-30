@@ -312,9 +312,16 @@ export async function verifyMfaCookieValue(opts: {
 export async function setMfaVerifiedCookie(
   astro: AstroLike,
   env: Pick<AppEnv, "NEON_AUTH_COOKIE_SECRET">,
-  opts: { userId: string; mfaVersion: number },
+  opts: {
+    userId: string;
+    mfaVersion: number;
+    /** Cookie header holding a session token issued during this request. */
+    cookieHeader?: string;
+  },
 ): Promise<void> {
-  const binding = extractAuthSessionBindingToken(astro.request.headers.get("cookie"));
+  const binding = extractAuthSessionBindingToken(
+    opts.cookieHeader ?? astro.request.headers.get("cookie"),
+  );
   if (!binding) return;
   const value = await createMfaCookieValue({
     userId: opts.userId,
@@ -401,6 +408,12 @@ export const SECURITY_EVENT_LABELS: Record<
 > = {
   sign_in_success: { label: "Signed in", tone: "success" },
   sign_in_failed: { label: "Failed sign-in attempt", tone: "warn" },
+  account_created: { label: "Account created", tone: "success" },
+  password_changed: { label: "Password changed", tone: "warn" },
+  password_change_failed: { label: "Failed password change", tone: "warn" },
+  password_reset: { label: "Password reset by email", tone: "warn" },
+  session_revoked: { label: "Signed out another device", tone: "neutral" },
+  other_sessions_revoked: { label: "Signed out all other devices", tone: "neutral" },
   mfa_verified: { label: "2FA verified", tone: "success" },
   mfa_failed: { label: "Failed 2FA code", tone: "warn" },
   mfa_enabled: { label: "Two-factor authentication enabled", tone: "success" },
@@ -410,6 +423,25 @@ export const SECURITY_EVENT_LABELS: Record<
   token_rotated: { label: "Client portal link rotated", tone: "neutral" },
   google_connected: { label: "Google Calendar connected", tone: "success" },
   google_disconnected: { label: "Google Calendar disconnected", tone: "neutral" },
+};
+
+export type SecurityAlertWorkspace = {
+  id: string;
+  name: string;
+  businessName: string | null;
+  legalName: string | null;
+  photographerName: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  websiteUrl: string | null;
+  studioAddress: string | null;
+  instagramHandle: string | null;
+  timezone: string;
+  brandLogoUrl: string | null;
+  brandAccentColor: string | null;
+  brandBackgroundColor: string | null;
+  brandHeadingFont: string | null;
+  brandBodyFont: string | null;
 };
 
 /**
@@ -422,24 +454,7 @@ export async function maybeSendNewDeviceSignInAlert(
   opts: {
     userId: string;
     userEmail: string;
-    workspace: {
-      id: string;
-      name: string;
-      businessName: string | null;
-      legalName: string | null;
-      photographerName: string | null;
-      contactEmail: string | null;
-      contactPhone: string | null;
-      websiteUrl: string | null;
-      studioAddress: string | null;
-      instagramHandle: string | null;
-      timezone: string;
-      brandLogoUrl: string | null;
-      brandAccentColor: string | null;
-      brandBackgroundColor: string | null;
-      brandHeadingFont: string | null;
-      brandBodyFont: string | null;
-    };
+    workspace: SecurityAlertWorkspace;
     ip: string;
     userAgent: string | null;
   },

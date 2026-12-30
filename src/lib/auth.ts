@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createAuthServer,
+  NEON_AUTH_SESSION_COOKIE_NAME,
+  NEON_AUTH_SESSION_DATA_COOKIE_NAME,
   type CookieOptions,
   type NeonAuthServer,
   type RequestContext,
@@ -25,27 +27,39 @@ function parseRequestCookies(cookieHeader: string): Map<string, string> {
   return cookies;
 }
 
-function createAstroRequestContext(astro: AstroLike, appUrl: string): RequestContext {
+function createAstroRequestContext(
+  astro: AstroLike,
+  appUrl: string,
+  isolated: boolean,
+): RequestContext {
   const trustedOrigin = new URL(appUrl).origin;
   // Track cookies mutated via setCookie during this request so subsequent calls
   // within the same withNeonAuthContext block (e.g. signIn -> getSession / signOut)
   // immediately see newly minted or cleared session cookies.
-  const cookieMap = parseRequestCookies(astro.request.headers.get("cookie") ?? "");
+  const cookieMap = parseRequestCookies(
+    isolated ? "" : (astro.request.headers.get("cookie") ?? ""),
+  );
+  // Never trust the SDK's signed session cache cookie: every session check goes to
+  // Neon Auth so a revoked session loses access immediately.
+  cookieMap.delete(NEON_AUTH_SESSION_DATA_COOKIE_NAME);
   return {
     getCookies: () =>
       Array.from(cookieMap.entries())
         .map(([name, value]) => `${name}=${value}`)
         .join("; "),
     setCookie: (name, value, options: CookieOptions) => {
-      astro.cookies.set(name, value, {
-        path: options.path,
-        domain: options.domain,
-        expires: options.expires,
-        maxAge: options.maxAge,
-        httpOnly: options.httpOnly,
-        secure: options.secure,
-        sameSite: options.sameSite,
-      });
+      if (name === NEON_AUTH_SESSION_DATA_COOKIE_NAME) return;
+      if (!isolated) {
+        astro.cookies.set(name, value, {
+          path: options.path,
+          domain: options.domain,
+          expires: options.expires,
+          maxAge: options.maxAge,
+          httpOnly: options.httpOnly,
+          secure: options.secure,
+          sameSite: options.sameSite,
+        });
+      }
       const isDeletion =
         value === "" ||
         options.maxAge === 0 ||
@@ -93,15 +107,49 @@ function getOrCreateNeonAuth(env: AppEnv): NeonAuthServer {
   return server;
 }
 
+export type NeonAuthCookieJar = {
+  /** Cookie header the browser will send next, encoded exactly as Astro serializes it. */
+  getBrowserCookies: () => string;
+};
+
+function readBrowserCookies(astro: AstroLike): string {
+  const cookies = parseRequestCookies(astro.request.headers.get("cookie") ?? "");
+  for (const header of astro.cookies.headers()) {
+    for (const [name, value] of parseRequestCookies(header.split(";")[0] ?? "")) {
+      if (value) cookies.set(name, value);
+      else cookies.delete(name);
+    }
+  }
+  return Array.from(cookies.entries())
+    .map(([name, value]) => `${name}=${value}`)
+    .join("; ");
+}
+
 export async function withNeonAuthContext<T>(
   astro: AstroLike,
   env: AppEnv,
-  fn: (auth: NeonAuthServer) => Promise<T>,
+  fn: (auth: NeonAuthServer, jar: NeonAuthCookieJar) => Promise<T>,
+  /** `isolated` starts with no cookies and never writes cookies to the browser. */
+  opts: { isolated?: boolean } = {},
 ): Promise<T> {
   const auth = getOrCreateNeonAuth(env);
-  return authContext.run(createAstroRequestContext(astro, env.APP_URL), () =>
-    fn(auth),
+  const ctx = createAstroRequestContext(astro, env.APP_URL, opts.isolated ?? false);
+  return authContext.run(ctx, () =>
+    fn(auth, { getBrowserCookies: () => readBrowserCookies(astro) }),
   );
+}
+
+/** Remove this browser's Neon Auth cookies without calling Neon Auth. */
+export function clearAuthSessionCookies(astro: AstroLike): void {
+  for (const name of [NEON_AUTH_SESSION_COOKIE_NAME, NEON_AUTH_SESSION_DATA_COOKIE_NAME]) {
+    astro.cookies.set(name, "", {
+      path: "/",
+      maxAge: 0,
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+    });
+  }
 }
 
 /** Fast local check to avoid a remote Neon Auth getSession() call on anonymous requests. */

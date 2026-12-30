@@ -46,6 +46,11 @@ export const NOTICE_MESSAGES = {
   mfa_disabled: "Two-factor authentication has been turned off.",
   mfa_recovery_regenerated: "New recovery codes generated. Save them in a safe place.",
   mfa_setup_cancelled: "Two-factor authentication setup cancelled.",
+  password_changed: "Password changed. All other devices have been signed out.",
+  password_changed_sign_in: "Password changed. Sign in with your new password.",
+  password_reset_done: "Your password has been reset. Sign in with your new password.",
+  session_revoked: "That device has been signed out.",
+  other_sessions_revoked: "All other devices have been signed out.",
   turnstile_failed: "Please complete the verification check and try again.",
   proposal_emailed: "Proposal email sent to the client.",
   proposal_email_logged:
@@ -174,6 +179,22 @@ export const ERROR_MESSAGES = {
   mfa_invalid_code: "Invalid authenticator or recovery code. Please try again.",
   mfa_demo_blocked: "Two-factor authentication cannot be enabled on the shared demo account.",
   turnstile_failed: "Please complete the human verification check and try again.",
+  account_demo_blocked:
+    "Password and session settings are disabled for the shared demo account.",
+  password_invalid_length: "Your new password must be between 8 and 128 characters.",
+  password_mismatch: "The new passwords don't match.",
+  password_unchanged: "Choose a new password that is different from your current one.",
+  password_current_incorrect: "Your current password is incorrect.",
+  password_not_set: "This account has no password yet. Use “Forgot password” to set one.",
+  password_change_failed: "Could not change your password. Please try again.",
+  reset_email_invalid: "Please enter a valid email address.",
+  reset_code_invalid: "That code is invalid or has expired. Check the code or request a new one.",
+  reset_code_locked: "Too many incorrect codes. Request a new code to continue.",
+  reset_expired: "Your reset request expired. Enter your email to get a new code.",
+  reset_unavailable: "Password reset is temporarily unavailable. Please try again shortly.",
+  session_not_found: "That session has already ended.",
+  session_revoke_failed: "Could not sign out that session. Please try again.",
+  sessions_reauth_required: "Sign in again to manage individual sessions.",
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_MESSAGES;

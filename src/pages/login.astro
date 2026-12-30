@@ -2,7 +2,7 @@
 import PublicLayout from "../layouts/PublicLayout.astro";
 import TurnstileWidget from "../components/TurnstileWidget.astro";
 import { isDemoLoginEnabled } from "../lib/env";
-import { resolveError } from "../lib/notices";
+import { resolveError, resolveNotice } from "../lib/notices";
 import { getAppBrand } from "../lib/request";
 import { isTurnstileConfigured } from "../lib/turnstile";
 import { isSignupOpen } from "../lib/workspace";
@@ -32,6 +32,7 @@ try {
 }
 
 const error = resolveError(Astro.url.searchParams.get("error"));
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 ---
 
 <PublicLayout title={`Sign in · ${appBrand.name}`}>
@@ -58,6 +59,13 @@ const error = resolveError(Astro.url.searchParams.get("error"));
       )
     }
 
+    {
+      notice && (
+        <p class="mt-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900" role="status">
+          {notice}
+        </p>
+      )
+    }
     {
       error && (
         <p class="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
@@ -99,7 +107,15 @@ const error = resolveError(Astro.url.searchParams.get("error"));
         <input id="email" name="email" type="email" required autocomplete="email" />
       </div>
       <div class="field">
-        <label for="password">Password</label>
+        <div class="flex items-baseline justify-between gap-3">
+          <label for="password">Password</label>
+          <a
+            class="text-sm font-medium text-[var(--color-accent)] hover:underline"
+            href="/login/forgot-password"
+          >
+            Forgot password?
+          </a>
+        </div>
         <input
           id="password"
           name="password"
