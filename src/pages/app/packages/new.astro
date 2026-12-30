@@ -1,0 +1,58 @@
+---
+import AppLayout from "../../../layouts/AppLayout.astro";
+import PackageForm from "../../../components/PackageForm.astro";
+import { resolveError } from "../../../lib/notices";
+import {
+  DEFAULT_PORTRAIT_BASIC_AUTOMATIONS,
+  DEFAULT_PORTRAIT_BASIC_SCHEDULE,
+} from "../../../lib/payments-schedule";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace } = auth;
+const error = resolveError(Astro.url.searchParams.get("error"));
+---
+
+<AppLayout title="New package" workspaceName={workspace.businessName ?? workspace.name}>
+  <div class="mb-6">
+    <a class="text-sm font-semibold text-[var(--color-accent)]" href="/app/packages">
+      ← Packages
+    </a>
+    <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">New package</h1>
+    <p class="mt-1 max-w-2xl text-[var(--color-ink-muted)]">
+      Define a fixed package with pre-tax pricing, default sales tax rules, and a payment schedule.
+    </p>
+  </div>
+
+  {
+    error && (
+      <p class="mb-4 max-w-3xl rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  <PackageForm
+    action="/api/packages"
+    submitLabel="Create package"
+    cancelHref="/app/packages"
+    taxPresets={workspace.taxPresets ?? []}
+    workspaceDefaultServiceRateMilliPct={workspace.defaultServiceTaxRateMilliPct ?? 0}
+    workspaceDefaultItemRateMilliPct={workspace.defaultItemTaxRateMilliPct ?? 0}
+    initial={{
+      name: "",
+      description: null,
+      category: "portrait",
+      priceCents: 0,
+      taxCategory: "service",
+      taxPresetId: null,
+      taxRateOverrideMilliPct: null,
+      paymentSchedule: DEFAULT_PORTRAIT_BASIC_SCHEDULE,
+      automations: DEFAULT_PORTRAIT_BASIC_AUTOMATIONS,
+      contractBody: null,
+      active: true,
+    }}
+  />
+</AppLayout>

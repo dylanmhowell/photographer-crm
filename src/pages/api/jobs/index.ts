@@ -2,13 +2,18 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../../db";
-import { inquiries } from "../../../db/schema";
+import { inquiries, type TaxCategory } from "../../../db/schema";
 import {
   createJobFromPackage,
   createJobFromProposalTemplate,
+  type ProposalItemTaxOverride,
 } from "../../../lib/jobs";
 import { dollarsToCents } from "../../../lib/money";
 import { requirePhotographer } from "../../../lib/request";
+import {
+  parseJobTaxSelectionFromForm,
+  parseOptionalTaxRatePercent,
+} from "../../../lib/tax";
 
 const createJobSchema = z.object({
   source: z.enum(["package", "template"]).default("package"),
@@ -94,11 +99,55 @@ export const POST: APIRoute = async (context) => {
     return context.redirect("/app/jobs/new?error=invalid_date");
   }
 
+  const taxSelectionParsed = parseJobTaxSelectionFromForm(form);
+  if (!taxSelectionParsed.ok) {
+    return context.redirect("/app/jobs/new?error=invalid_tax_rate");
+  }
+  const taxSelection = taxSelectionParsed.selection;
+
   try {
     if (source === "template") {
       if (!proposalTemplateId) {
         return context.redirect("/app/jobs/new?error=missing_fields");
       }
+
+      // Parse optional per-product tax overrides for options & add-ons in this proposal.
+      const itemIds = form.getAll("proposalTaxItemId").map((v) => String(v).trim());
+      const itemCategories = form
+        .getAll("proposalTaxItemCategory")
+        .map((v) => String(v).trim());
+      const itemRates = form
+        .getAll("proposalTaxItemRate")
+        .map((v) => String(v).trim());
+      const itemTaxOverrides: Record<string, ProposalItemTaxOverride> = {};
+
+      for (let i = 0; i < itemIds.length; i++) {
+        const itemId = itemIds[i];
+        if (!itemId) continue;
+        const catRaw = itemCategories[i] ?? "";
+        const rateRaw = itemRates[i] ?? "";
+        const parsedRate = parseOptionalTaxRatePercent(rateRaw);
+        if (parsedRate === undefined) {
+          return context.redirect("/app/jobs/new?error=invalid_tax_rate");
+        }
+        const entry: ProposalItemTaxOverride = {};
+        if (catRaw === "service" || catRaw === "item" || catRaw === "exempt") {
+          entry.taxCategory = catRaw;
+        }
+        if (rateRaw.trim() !== "") {
+          entry.taxRateOverrideMilliPct = parsedRate;
+        } else if (catRaw !== "") {
+          // Explicit category override with blank rate clears any template custom rate
+          entry.taxRateOverrideMilliPct = null;
+        }
+        if (
+          entry.taxCategory !== undefined ||
+          entry.taxRateOverrideMilliPct !== undefined
+        ) {
+          itemTaxOverrides[itemId] = entry;
+        }
+      }
+
       const { jobId } = await createJobFromProposalTemplate(db, {
         workspaceId: workspace.id,
         proposalTemplateId,
@@ -110,6 +159,8 @@ export const POST: APIRoute = async (context) => {
         phone,
         notes,
         eventDate,
+        taxSelection,
+        ...(Object.keys(itemTaxOverrides).length > 0 ? { itemTaxOverrides } : {}),
       });
       await linkInquiry(db, workspace.id, inquiryId, jobId);
       return context.redirect(`/app/jobs/${encodeURIComponent(jobId)}`);
@@ -128,6 +179,27 @@ export const POST: APIRoute = async (context) => {
       packageTotalCents = dollarsToCents(dollars);
     }
 
+    const pkgTaxCatRaw = String(form.get("itemTaxCategoryOverride") ?? "").trim();
+    const itemTaxCategoryOverride: TaxCategory | undefined =
+      pkgTaxCatRaw === "service" ||
+      pkgTaxCatRaw === "item" ||
+      pkgTaxCatRaw === "exempt"
+        ? pkgTaxCatRaw
+        : undefined;
+
+    const pkgTaxRateRaw = String(form.get("itemTaxRateOverride") ?? "").trim();
+    let itemTaxRateOverrideMilliPct: number | null | undefined = undefined;
+    if (pkgTaxRateRaw !== "") {
+      const parsedRate = parseOptionalTaxRatePercent(pkgTaxRateRaw);
+      if (parsedRate === undefined) {
+        return context.redirect("/app/jobs/new?error=invalid_tax_rate");
+      }
+      itemTaxRateOverrideMilliPct = parsedRate;
+    } else if (itemTaxCategoryOverride) {
+      // Explicit category override with blank rate clears any package custom rate
+      itemTaxRateOverrideMilliPct = null;
+    }
+
     const { jobId } = await createJobFromPackage(db, {
       workspaceId: workspace.id,
       packageId,
@@ -140,6 +212,9 @@ export const POST: APIRoute = async (context) => {
       notes,
       eventDate,
       packageTotalCents,
+      taxSelection,
+      itemTaxCategoryOverride,
+      itemTaxRateOverrideMilliPct,
     });
     await linkInquiry(db, workspace.id, inquiryId, jobId);
     return context.redirect(`/app/jobs/${encodeURIComponent(jobId)}`);

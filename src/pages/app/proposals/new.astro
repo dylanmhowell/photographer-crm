@@ -75,6 +75,9 @@ const initial = useWeddingPreset
     action="/api/proposals"
     submitLabel="Create proposal template"
     cancelHref="/app/proposals"
+    taxPresets={workspace.taxPresets ?? []}
+    workspaceDefaultServiceRateMilliPct={workspace.defaultServiceTaxRateMilliPct ?? 0}
+    workspaceDefaultItemRateMilliPct={workspace.defaultItemTaxRateMilliPct ?? 0}
     initial={initial}
   />
 </AppLayout>

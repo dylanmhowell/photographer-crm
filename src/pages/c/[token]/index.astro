@@ -39,6 +39,11 @@ import {
   normalizeWebsiteUrl,
   resolveStudioName,
 } from "../../../lib/studio";
+import {
+  formatJobTaxLineLabel,
+  resolveBaseTaxSnapshot,
+  resolveJobTotals,
+} from "../../../lib/tax";
 import { isWorkspaceOwnerRequest } from "../../../lib/tracking";
 
 const { db, env } = await getAppContext(Astro);
@@ -143,6 +148,10 @@ const galleryLocked = showGallery && isGalleryLockedByPayment(job);
 const galleryExpired = showGallery && isGalleryExpired(job.galleryExpiresAt);
 const galleryProviderMeta = getGalleryProvider(job.galleryProvider);
 const galleryCoverUrl = sanitizePublicHttpsUrl(job.galleryCoverImageUrl);
+const jobTotals = resolveJobTotals(job);
+const jobTaxLabel = formatJobTaxLineLabel(job);
+const pickerTaxConfig = job.taxSnapshot ?? resolveBaseTaxSnapshot(workspace);
+const invoiceHref = `/c/${safeToken}/invoice${isOwnerPreview ? "?preview=1" : ""}`;
 const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
 ---
 
@@ -365,6 +374,13 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
             action={`/api/c/${safeToken}/proposal`}
             data-proposal-picker
             data-schedule={JSON.stringify(job.paymentSchedule)}
+            data-tax-config={JSON.stringify({
+              label: pickerTaxConfig.label,
+              jurisdiction: pickerTaxConfig.jurisdiction,
+              exempt: pickerTaxConfig.exempt,
+              serviceRateMilliPct: pickerTaxConfig.serviceRateMilliPct,
+              itemRateMilliPct: pickerTaxConfig.itemRateMilliPct,
+            })}
             data-final-due-label={finalDueDateLabel}
           >
             <fieldset class="space-y-3">
@@ -386,6 +402,12 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
                       checked={selectedOptionId === opt.id}
                       data-option-name={opt.name}
                       data-option-price={String(opt.priceCents)}
+                      data-option-tax-category={opt.taxCategory ?? "service"}
+                      data-option-tax-override={
+                        opt.taxRateOverrideMilliPct != null
+                          ? String(opt.taxRateOverrideMilliPct)
+                          : ""
+                      }
                       class="mt-1 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
                     />
                     <span class="min-w-0 flex-1">
@@ -437,6 +459,12 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
                         checked={selectedAddonIds.has(addon.id)}
                         data-addon-name={addon.name}
                         data-addon-price={String(addon.priceCents)}
+                        data-addon-tax-category={addon.taxCategory ?? "service"}
+                        data-addon-tax-override={
+                          addon.taxRateOverrideMilliPct != null
+                            ? String(addon.taxRateOverrideMilliPct)
+                            : ""
+                        }
                         class="mt-1 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
                       />
                       <span class="min-w-0 flex-1">
@@ -472,9 +500,19 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
                   Select a package above to see your total and payment schedule.
                 </li>
               </ul>
-              <div class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 text-base font-semibold">
-                <span>Estimated total</span>
-                <span data-summary-total>—</span>
+              <div class="space-y-1 border-t border-[var(--color-line)] pt-2">
+                <div class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                  <span>Subtotal</span>
+                  <span data-summary-subtotal>—</span>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]" data-summary-tax-row>
+                  <span data-summary-tax-label>{pickerTaxConfig.label}</span>
+                  <span data-summary-tax>—</span>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 text-base font-semibold">
+                  <span>Estimated total</span>
+                  <span data-summary-total>—</span>
+                </div>
               </div>
               <p class="text-xs text-[var(--color-ink-muted)]" data-summary-schedule>
                 {describeSchedule(job.paymentSchedule)}
@@ -517,9 +555,17 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
                   <span>{formatCents(addon.priceCents)}</span>
                 </li>
               ))}
+              <li class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 text-[var(--color-ink-muted)]">
+                <span>Subtotal</span>
+                <span>{formatCents(jobTotals.subtotalCents)}</span>
+              </li>
+              <li class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                <span>{jobTaxLabel}</span>
+                <span>{formatCents(jobTotals.taxCents)}</span>
+              </li>
               <li class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 text-base font-semibold">
                 <span>Total</span>
-                <span>{formatCents(job.packageTotalCents)}</span>
+                <span>{formatCents(jobTotals.totalCents)}</span>
               </li>
             </ul>
 
@@ -530,7 +576,28 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
         ) : (
           <section class="panel mt-8 space-y-3">
             <h2 class="text-lg font-semibold">Package</h2>
-            <p>{job.package?.name ?? "Custom package"} — {formatCents(job.packageTotalCents)}</p>
+            <ul class="space-y-1.5 text-sm">
+              <li class="flex items-baseline justify-between gap-3">
+                <span class="font-semibold">{job.package?.name ?? "Custom package"}</span>
+                <span>{formatCents(jobTotals.subtotalCents)}</span>
+              </li>
+              {(jobTotals.taxCents > 0 || jobTotals.isExempt || jobTotals.jurisdiction) && (
+                <>
+                  <li class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                    <span>Subtotal</span>
+                    <span>{formatCents(jobTotals.subtotalCents)}</span>
+                  </li>
+                  <li class="flex items-baseline justify-between gap-3 text-[var(--color-ink-muted)]">
+                    <span>{jobTaxLabel}</span>
+                    <span>{formatCents(jobTotals.taxCents)}</span>
+                  </li>
+                </>
+              )}
+              <li class="flex items-baseline justify-between gap-3 border-t border-[var(--color-line)] pt-2 text-base font-semibold">
+                <span>Total</span>
+                <span>{formatCents(jobTotals.totalCents)}</span>
+              </li>
+            </ul>
             <p class="text-sm text-[var(--color-ink-muted)]">
               {describeSchedule(job.paymentSchedule)}
             </p>
@@ -603,7 +670,15 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
             </section>
 
             <section id="payment" class="panel mt-4 space-y-4">
-              <h2 class="text-lg font-semibold">Payment</h2>
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 class="text-lg font-semibold">Payment</h2>
+                <a
+                  class="text-sm font-semibold text-[var(--color-accent)] hover:underline"
+                  href={invoiceHref}
+                >
+                  View invoice / receipt →
+                </a>
+              </div>
               {
                 isCancelled ? (
                   <p class="text-sm text-[var(--color-ink-muted)]">
@@ -809,9 +884,20 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
         finalDueDaysBefore: number;
       };
 
+  type TaxConfigData = {
+    label: string;
+    jurisdiction: string | null;
+    exempt: boolean;
+    serviceRateMilliPct: number;
+    itemRateMilliPct: number;
+  };
+
   const picker = document.querySelector<HTMLFormElement>("[data-proposal-picker]");
   if (picker) {
     const summaryLines = picker.querySelector<HTMLUListElement>("[data-summary-lines]");
+    const summarySubtotal = picker.querySelector<HTMLElement>("[data-summary-subtotal]");
+    const summaryTaxLabel = picker.querySelector<HTMLElement>("[data-summary-tax-label]");
+    const summaryTax = picker.querySelector<HTMLElement>("[data-summary-tax]");
     const summaryTotal = picker.querySelector<HTMLElement>("[data-summary-total]");
     const summarySchedule = picker.querySelector<HTMLElement>("[data-summary-schedule]");
     const finalDueLabel = picker.dataset.finalDueLabel ?? "";
@@ -823,11 +909,39 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
       schedule = { mode: "pay_in_full" };
     }
 
+    let taxConfig: TaxConfigData = {
+      label: "Sales tax",
+      jurisdiction: null,
+      exempt: false,
+      serviceRateMilliPct: 0,
+      itemRateMilliPct: 0,
+    };
+    try {
+      taxConfig = { ...taxConfig, ...JSON.parse(picker.dataset.taxConfig ?? "{}") };
+    } catch {
+      // keep default
+    }
+
     const moneyFmt = new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: "USD",
     });
     const fmt = (cents: number) => moneyFmt.format(cents / 100);
+    const fmtRate = (milliPct: number) => {
+      if (milliPct <= 0) return "0%";
+      return `${(milliPct / 1000).toFixed(3).replace(/\.?0+$/, "")}%`;
+    };
+
+    const resolveRate = (category: string | undefined, overrideRaw: string | undefined) => {
+      if (taxConfig.exempt) return 0;
+      if (overrideRaw && overrideRaw.trim() !== "") {
+        const parsed = Number(overrideRaw);
+        if (Number.isFinite(parsed) && parsed >= 0) return Math.round(parsed);
+      }
+      if (category === "exempt") return 0;
+      if (category === "item") return taxConfig.itemRateMilliPct;
+      return taxConfig.serviceRateMilliPct;
+    };
 
     const makeLine = (label: string, price: string, muted = false) => {
       const li = document.createElement("li");
@@ -858,22 +972,60 @@ const remainingBalance = balanceDueCents(job.packageTotalCents, job.payments);
         li.textContent =
           "Select a package above to see your total and payment schedule.";
         summaryLines.appendChild(li);
+        if (summarySubtotal) summarySubtotal.textContent = "—";
+        if (summaryTax) summaryTax.textContent = "—";
         summaryTotal.textContent = "—";
         return;
       }
 
       const pkgName = selectedPkg.dataset.optionName ?? "Package";
       const pkgCents = Number(selectedPkg.dataset.optionPrice ?? "0") || 0;
+      const pkgRate = resolveRate(
+        selectedPkg.dataset.optionTaxCategory,
+        selectedPkg.dataset.optionTaxOverride,
+      );
       summaryLines.appendChild(makeLine(pkgName, fmt(pkgCents)));
 
-      let totalCents = pkgCents;
+      let subtotalCents = pkgCents;
+      let taxCents = pkgRate > 0 ? Math.round((pkgCents * pkgRate) / 100_000) : 0;
+      const appliedRates = new Set<number>();
+      if (pkgRate > 0) appliedRates.add(pkgRate);
+
       for (const addon of selectedAddons) {
         const addonName = addon.dataset.addonName ?? "Add-on";
         const addonCents = Number(addon.dataset.addonPrice ?? "0") || 0;
-        totalCents += addonCents;
+        const addonRate = resolveRate(
+          addon.dataset.addonTaxCategory,
+          addon.dataset.addonTaxOverride,
+        );
+        subtotalCents += addonCents;
+        if (addonRate > 0) {
+          taxCents += Math.round((addonCents * addonRate) / 100_000);
+          appliedRates.add(addonRate);
+        }
         summaryLines.appendChild(makeLine(`+ ${addonName}`, fmt(addonCents), true));
       }
 
+      const totalCents = subtotalCents + taxCents;
+
+      if (summarySubtotal) summarySubtotal.textContent = fmt(subtotalCents);
+      if (summaryTaxLabel) {
+        const parts: string[] = [];
+        if (taxConfig.jurisdiction) parts.push(taxConfig.jurisdiction);
+        if (taxConfig.exempt) {
+          parts.push("Exempt");
+        } else if (appliedRates.size === 1) {
+          parts.push(fmtRate(Array.from(appliedRates)[0]!));
+        } else if (appliedRates.size > 1) {
+          parts.push("mixed rates");
+        } else {
+          parts.push("0%");
+        }
+        summaryTaxLabel.textContent = parts.length
+          ? `${taxConfig.label} (${parts.join(" · ")})`
+          : taxConfig.label;
+      }
+      if (summaryTax) summaryTax.textContent = fmt(taxCents);
       summaryTotal.textContent = fmt(totalCents);
 
       if (schedule.mode === "pay_in_full") {

@@ -44,7 +44,10 @@ export const CONTRACT_MERGE_FIELDS: readonly ContractMergeFieldMeta[] = [
   { token: "{{eventDate}}", label: "Event date", example: "Saturday, October 17, 2026" },
   { token: "{{packageName}}", label: "Package name", example: "Wedding Photography" },
   { token: "{{selectedAddons}}", label: "Selected add-ons", example: "Engagement Session ($650.00)" },
-  { token: "{{packageTotal}}", label: "Package total", example: "$4,500.00" },
+  { token: "{{subtotal}}", label: "Subtotal", example: "$4,500.00" },
+  { token: "{{taxLabel}}", label: "Tax label", example: "Sales tax" },
+  { token: "{{taxAmount}}", label: "Tax amount", example: "$270.00" },
+  { token: "{{packageTotal}}", label: "Total (with tax)", example: "$4,770.00" },
   { token: "{{paymentTerms}}", label: "Payment terms", example: "$1,500.00 retainer due to book" },
 ] as const;
 

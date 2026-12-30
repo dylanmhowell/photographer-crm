@@ -1,0 +1,350 @@
+---
+import "../../../styles/global.css";
+import AppFavicon from "../../../components/AppFavicon.astro";
+import { resolveAppBrand } from "../../../lib/app-brand";
+import {
+  brandCssVariables,
+  googleFontsHref,
+  resolveBrand,
+} from "../../../lib/brand";
+import {
+  getJobByClientToken,
+  isClientPortalExpired,
+} from "../../../lib/jobs";
+import { formatCents } from "../../../lib/money";
+import { amountPaid, balanceDueCents } from "../../../lib/payments-schedule";
+import { isAwaitingProposalSelection } from "../../../lib/proposals";
+import { getAppContext } from "../../../lib/request";
+import { resolveStudioName } from "../../../lib/studio";
+import {
+  formatJobTaxLineLabel,
+  formatTaxRate,
+  resolveJobTotals,
+  resolvePaymentAmounts,
+  taxCategoryLabel,
+} from "../../../lib/tax";
+import { isWorkspaceOwnerRequest } from "../../../lib/tracking";
+
+const { db, env } = await getAppContext(Astro);
+const appBrand = resolveAppBrand(env);
+const token = Astro.params.token!;
+const safeToken = encodeURIComponent(token);
+const job = await getJobByClientToken(db, token);
+
+if (!job || !job.workspace) {
+  return new Response("Invoice not found", { status: 404 });
+}
+
+const workspace = job.workspace;
+const isOwnerPreview =
+  Astro.url.searchParams.get("preview") === "1" ||
+  (await isWorkspaceOwnerRequest(Astro, env, workspace.ownerUserId));
+const isPortalExpired = isClientPortalExpired(job);
+const studioName = resolveStudioName(workspace);
+
+if (isPortalExpired && !isOwnerPreview) {
+  return new Response("This client link has expired.", { status: 410 });
+}
+
+const brand = resolveBrand(workspace);
+const awaitingSelection = isAwaitingProposalSelection(job);
+const totals = resolveJobTotals(job);
+const taxLineLabel = formatJobTaxLineLabel(job);
+const paidCents = amountPaid(job.payments);
+const balanceCents = balanceDueCents(totals.totalCents, job.payments);
+const completedPayments = job.payments.filter((p) => p.status === "completed");
+const isPaidInFull = !awaitingSelection && totals.totalCents > 0 && balanceCents === 0;
+const docHeading = isPaidInFull ? "Receipt" : completedPayments.length > 0 ? "Invoice & Receipt" : "Invoice";
+const invoiceNumber = `INV-${job.id.slice(0, 8).toUpperCase()}`;
+
+const displayLines =
+  totals.lines.length > 0
+    ? totals.lines
+    : awaitingSelection
+      ? []
+      : [
+          {
+            name: job.proposalSelection?.packageName ?? job.package?.name ?? job.title,
+            kind: "package" as const,
+            subtotalCents: totals.subtotalCents,
+            taxCategory: "service" as const,
+            appliedRateMilliPct: 0,
+            taxCents: totals.taxCents,
+          },
+        ];
+
+const formatDate = (date: Date) =>
+  date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: workspace.timezone,
+  });
+
+const portalHref = `/c/${safeToken}${isOwnerPreview ? "?preview=1" : ""}`;
+---
+
+<!doctype html>
+<html lang="en" style={brandCssVariables(brand)}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <AppFavicon brand={appBrand} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href={googleFontsHref(brand)} rel="stylesheet" />
+    <title>{docHeading} {invoiceNumber} · {studioName}</title>
+    <style>
+      @media print {
+        body {
+          background: #ffffff !important;
+        }
+        .no-print {
+          display: none !important;
+        }
+        .invoice-sheet {
+          border: none !important;
+          box-shadow: none !important;
+          padding: 0 !important;
+          margin: 0 !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mx-auto max-w-3xl px-4 py-8">
+      <div class="no-print mb-5 flex flex-wrap items-center justify-between gap-3">
+        <a class="text-sm font-semibold text-[var(--color-accent)] hover:underline" href={portalHref}>
+          ← Back to client portal
+        </a>
+        <button
+          type="button"
+          class="btn btn-primary"
+          onclick="window.print()"
+        >
+          Print / Save PDF
+        </button>
+      </div>
+
+      <article class="invoice-sheet rounded-2xl border border-[var(--color-line)] bg-white p-6 shadow-sm sm:p-10 space-y-8">
+        <header class="flex flex-wrap items-start justify-between gap-6 border-b border-[var(--color-line)] pb-6">
+          <div class="space-y-1.5">
+            {
+              brand.logoUrl && (
+                <img
+                  src={brand.logoUrl}
+                  alt={studioName}
+                  class="mb-2 max-h-12 w-auto object-contain"
+                />
+              )
+            }
+            <p class="font-display text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+              {workspace.legalName?.trim() || studioName}
+            </p>
+            {workspace.studioAddress && (
+              <p class="whitespace-pre-line text-xs text-[var(--color-ink-muted)]">
+                {workspace.studioAddress}
+              </p>
+            )}
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              {[workspace.contactEmail, workspace.contactPhone].filter(Boolean).join(" · ")}
+            </p>
+          </div>
+
+          <div class="text-left sm:text-right space-y-1">
+            <p class="text-xs font-semibold uppercase tracking-widest text-[var(--color-ink-muted)]">
+              {docHeading}
+            </p>
+            <p class="font-mono text-sm font-semibold text-[var(--color-ink)]">
+              {invoiceNumber}
+            </p>
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              Issued {formatDate(job.createdAt)}
+            </p>
+            <p class="pt-1">
+              <span
+                class:list={[
+                  "inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide",
+                  job.status === "cancelled"
+                    ? "bg-rose-100 text-rose-900"
+                    : isPaidInFull
+                      ? "bg-teal-100 text-teal-900"
+                      : paidCents > 0
+                        ? "bg-sky-100 text-sky-900"
+                        : "bg-amber-100 text-amber-900",
+                ]}
+              >
+                {job.status === "cancelled"
+                  ? "Cancelled"
+                  : isPaidInFull
+                    ? "Paid in full"
+                    : paidCents > 0
+                      ? "Partially paid"
+                      : "Open"}
+              </span>
+            </p>
+          </div>
+        </header>
+
+        <section class="grid gap-6 sm:grid-cols-2 text-sm">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              Bill to
+            </p>
+            <p class="mt-1 font-semibold text-[var(--color-ink)]">{job.client.name}</p>
+            {job.client.secondaryName && (
+              <p class="text-[var(--color-ink-muted)]">&amp; {job.client.secondaryName}</p>
+            )}
+            <p class="text-[var(--color-ink-muted)]">{job.client.email}</p>
+            {job.client.phone && (
+              <p class="text-[var(--color-ink-muted)]">{job.client.phone}</p>
+            )}
+          </div>
+          <div class="sm:text-right">
+            <p class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              Session / Event
+            </p>
+            <p class="mt-1 font-semibold text-[var(--color-ink)]">{job.title}</p>
+            <p class="text-[var(--color-ink-muted)]">Event date: {formatDate(job.eventDate)}</p>
+            {totals.jurisdiction && (
+              <p class="text-xs text-[var(--color-ink-muted)]">
+                Tax jurisdiction: {totals.jurisdiction}
+              </p>
+            )}
+          </div>
+        </section>
+
+        {
+          awaitingSelection ? (
+            <p class="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              Line items and totals will appear once a package is selected in the proposal.
+            </p>
+          ) : (
+            <>
+              <section class="overflow-x-auto">
+                <table class="w-full min-w-[28rem] text-sm">
+                  <thead>
+                    <tr class="border-b border-[var(--color-line)] text-left text-xs uppercase tracking-wide text-[var(--color-ink-muted)]">
+                      <th class="pb-2 font-semibold">Item</th>
+                      <th class="pb-2 font-semibold">Type</th>
+                      <th class="pb-2 text-right font-semibold">Subtotal</th>
+                      <th class="pb-2 text-right font-semibold">Tax</th>
+                      <th class="pb-2 text-right font-semibold">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[var(--color-line)]">
+                    {displayLines.map((line) => (
+                      <tr>
+                        <td class="py-3 pr-3 font-medium text-[var(--color-ink)]">
+                          {line.kind === "addon" ? `+ ${line.name}` : line.name}
+                        </td>
+                        <td class="py-3 pr-3 text-xs text-[var(--color-ink-muted)]">
+                          {taxCategoryLabel(line.taxCategory)}
+                          {line.appliedRateMilliPct > 0
+                            ? ` (${formatTaxRate(line.appliedRateMilliPct)})`
+                            : " (0%)"}
+                        </td>
+                        <td class="py-3 text-right tabular-nums">
+                          {formatCents(line.subtotalCents)}
+                        </td>
+                        <td class="py-3 text-right tabular-nums text-[var(--color-ink-muted)]">
+                          {formatCents(line.taxCents)}
+                        </td>
+                        <td class="py-3 text-right font-semibold tabular-nums">
+                          {formatCents(line.subtotalCents + line.taxCents)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+
+              <section class="flex justify-end">
+                <dl class="w-full max-w-xs space-y-2 text-sm">
+                  <div class="flex justify-between gap-4 text-[var(--color-ink-muted)]">
+                    <dt>Subtotal</dt>
+                    <dd class="tabular-nums">{formatCents(totals.subtotalCents)}</dd>
+                  </div>
+                  <div class="flex justify-between gap-4 text-[var(--color-ink-muted)]">
+                    <dt>{taxLineLabel}</dt>
+                    <dd class="tabular-nums">{formatCents(totals.taxCents)}</dd>
+                  </div>
+                  <div class="flex justify-between gap-4 border-t border-[var(--color-line)] pt-2 text-base font-semibold text-[var(--color-ink)]">
+                    <dt>Final total</dt>
+                    <dd class="tabular-nums">{formatCents(totals.totalCents)}</dd>
+                  </div>
+                  <div class="flex justify-between gap-4 text-teal-800">
+                    <dt>Amount paid</dt>
+                    <dd class="tabular-nums">{formatCents(paidCents)}</dd>
+                  </div>
+                  <div class="flex justify-between gap-4 border-t border-[var(--color-line)] pt-2 font-semibold text-[var(--color-ink)]">
+                    <dt>Balance due</dt>
+                    <dd class="tabular-nums">{formatCents(balanceCents)}</dd>
+                  </div>
+                </dl>
+              </section>
+
+              {job.payments.length > 0 && (
+                <section class="border-t border-[var(--color-line)] pt-6 space-y-3">
+                  <h2 class="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                    Payment schedule &amp; receipts
+                  </h2>
+                  <div class="overflow-x-auto">
+                    <table class="w-full min-w-[28rem] text-xs">
+                      <thead>
+                        <tr class="border-b border-[var(--color-line)] text-left uppercase tracking-wide text-[var(--color-ink-muted)]">
+                          <th class="pb-2 font-semibold">Payment</th>
+                          <th class="pb-2 font-semibold">Status</th>
+                          <th class="pb-2 font-semibold">Date / Due</th>
+                          <th class="pb-2 text-right font-semibold">Subtotal</th>
+                          <th class="pb-2 text-right font-semibold">Tax</th>
+                          <th class="pb-2 text-right font-semibold">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-[var(--color-line)]">
+                        {job.payments.map((payment) => {
+                          const amt = resolvePaymentAmounts(payment);
+                          return (
+                            <tr>
+                              <td class="py-2.5 pr-2 font-medium capitalize text-[var(--color-ink)]">
+                                {payment.kind}
+                                {payment.providerCaptureId && (
+                                  <span class="block font-mono text-[10px] font-normal text-[var(--color-ink-muted)]">
+                                    Ref: {payment.providerCaptureId}
+                                  </span>
+                                )}
+                              </td>
+                              <td class="py-2.5 pr-2 capitalize text-[var(--color-ink-muted)]">
+                                {payment.status}
+                              </td>
+                              <td class="py-2.5 pr-2 text-[var(--color-ink-muted)]">
+                                {payment.paidAt
+                                  ? `Paid ${formatDate(payment.paidAt)}`
+                                  : payment.dueAt
+                                    ? `Due ${formatDate(payment.dueAt)}`
+                                    : "Due on booking"}
+                              </td>
+                              <td class="py-2.5 text-right tabular-nums text-[var(--color-ink-muted)]">
+                                {formatCents(amt.subtotalCents)}
+                              </td>
+                              <td class="py-2.5 text-right tabular-nums text-[var(--color-ink-muted)]">
+                                {formatCents(amt.taxCents)}
+                              </td>
+                              <td class="py-2.5 text-right font-semibold tabular-nums text-[var(--color-ink)]">
+                                {formatCents(amt.amountCents)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </>
+          )
+        }
+      </article>
+    </div>
+  </body>
+</html>

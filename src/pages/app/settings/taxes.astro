@@ -1,0 +1,411 @@
+---
+import { eq } from "drizzle-orm";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import SettingsNav from "../../../components/SettingsNav.astro";
+import { workspaces, type TaxPreset } from "../../../db/schema";
+import { createId } from "../../../lib/id";
+import { resolveNotice } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { resolveStudioName } from "../../../lib/studio";
+import {
+  formatTaxRateInput,
+  normalizeTaxLabel,
+  normalizeTaxReportBasis,
+  normalizeTaxReportPeriod,
+  parseTaxRatePercent,
+} from "../../../lib/tax";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { workspace, db } = auth;
+const noticeCode = Astro.url.searchParams.get("notice");
+const notice = resolveNotice(noticeCode);
+const isErrorNotice =
+  noticeCode != null && noticeCode.startsWith("invalid_");
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+
+  const taxLabel = normalizeTaxLabel(String(form.get("taxLabel") ?? ""));
+  const defaultService = parseTaxRatePercent(
+    String(form.get("defaultServiceTaxRate") ?? "0"),
+  );
+  const defaultItem = parseTaxRatePercent(
+    String(form.get("defaultItemTaxRate") ?? "0"),
+  );
+  if (defaultService === null || defaultItem === null) {
+    return Astro.redirect("/app/settings/taxes?notice=invalid_tax_rate");
+  }
+
+  const taxReportPeriod = normalizeTaxReportPeriod(
+    String(form.get("taxReportPeriod") ?? "quarterly"),
+  );
+  const taxReportBasis = normalizeTaxReportBasis(
+    String(form.get("taxReportBasis") ?? "event_date"),
+  );
+
+  const presetIds = form.getAll("presetId").map((v) => String(v).trim());
+  const presetNames = form.getAll("presetName").map((v) => String(v).trim());
+  const presetServices = form
+    .getAll("presetServiceRate")
+    .map((v) => String(v).trim());
+  const presetItems = form
+    .getAll("presetItemRate")
+    .map((v) => String(v).trim());
+
+  const presetCount = Math.max(
+    presetNames.length,
+    presetServices.length,
+    presetItems.length,
+  );
+  const taxPresets: TaxPreset[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < presetCount; i++) {
+    const name = presetNames[i] ?? "";
+    const svcRaw = presetServices[i] ?? "";
+    const itemRaw = presetItems[i] ?? "";
+    if (!name && !svcRaw && !itemRaw) continue;
+
+    if (!name || name.length > 80) {
+      return Astro.redirect("/app/settings/taxes?notice=invalid_tax_preset");
+    }
+    const serviceRateMilliPct = parseTaxRatePercent(svcRaw || "0");
+    const itemRateMilliPct = parseTaxRatePercent(itemRaw || "0");
+    if (serviceRateMilliPct === null || itemRateMilliPct === null) {
+      return Astro.redirect("/app/settings/taxes?notice=invalid_tax_preset");
+    }
+
+    let id = presetIds[i] || createId();
+    if (seenIds.has(id)) id = createId();
+    seenIds.add(id);
+
+    taxPresets.push({
+      id,
+      name,
+      serviceRateMilliPct,
+      itemRateMilliPct,
+    });
+  }
+
+  if (taxPresets.length > 40) {
+    return Astro.redirect("/app/settings/taxes?notice=invalid_tax_preset");
+  }
+
+  await db
+    .update(workspaces)
+    .set({
+      taxLabel,
+      defaultServiceTaxRateMilliPct: defaultService,
+      defaultItemTaxRateMilliPct: defaultItem,
+      taxPresets,
+      taxReportPeriod,
+      taxReportBasis,
+      updatedAt: new Date(),
+    })
+    .where(eq(workspaces.id, workspace.id));
+
+  return Astro.redirect("/app/settings/taxes?notice=tax_settings_saved");
+}
+
+const studioName = resolveStudioName(workspace);
+const presets = workspace.taxPresets ?? [];
+---
+
+<AppLayout title="Sales Tax Settings" workspaceName={studioName}>
+  <div class="mb-6">
+    <h1 class="font-display text-3xl font-semibold tracking-tight">Settings</h1>
+    <p class="mt-1 text-[var(--color-ink-muted)]">
+      Configure default sales tax rates for services and deliverable items, reusable location presets, and how your sales tax reports are grouped.
+    </p>
+  </div>
+
+  <SettingsNav />
+
+  {
+    notice && (
+      <p
+        class:list={[
+          "mb-4 max-w-3xl rounded-lg px-3 py-2 text-sm",
+          isErrorNotice
+            ? "bg-amber-50 text-amber-900"
+            : "bg-teal-50 text-teal-900",
+        ]}
+      >
+        {notice}
+      </p>
+    )
+  }
+
+  <form class="grid max-w-3xl gap-6" method="POST">
+    <section class="panel grid gap-5">
+      <div>
+        <h2 class="text-lg font-semibold">Default tax rates</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Set separate default rates for photography services and deliverable items (albums, prints, USBs). Leave both at <code>0</code> if you don't collect sales tax by default.
+        </p>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-3">
+        <div class="field">
+          <label for="taxLabel">Tax label</label>
+          <input
+            id="taxLabel"
+            name="taxLabel"
+            maxlength="40"
+            placeholder="Sales tax"
+            value={workspace.taxLabel ?? "Sales tax"}
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Shown on invoices &amp; receipts (e.g. Sales tax, GST, VAT).
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="defaultServiceTaxRate">Default service rate (%)</label>
+          <input
+            id="defaultServiceTaxRate"
+            name="defaultServiceTaxRate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.001"
+            required
+            value={formatTaxRateInput(workspace.defaultServiceTaxRateMilliPct ?? 0)}
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Shooting, coverage, and creative services.
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="defaultItemTaxRate">Default item rate (%)</label>
+          <input
+            id="defaultItemTaxRate"
+            name="defaultItemTaxRate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.001"
+            required
+            value={formatTaxRateInput(workspace.defaultItemTaxRateMilliPct ?? 0)}
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Deliverables, prints, albums, and tangible goods.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel grid gap-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-semibold">Named tax presets (jurisdictions)</h2>
+          <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+            Create reusable presets for states or counties you photograph in — for example <strong>Idaho (6%)</strong> and <strong>Oregon (0%)</strong>. Assign a default preset to packages or templates, then switch or remove tax on any individual job.
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary" data-add-preset>
+          + Add preset
+        </button>
+      </div>
+
+      <div class="grid gap-3" data-presets-list>
+        {
+          presets.map((preset) => (
+            <div
+              class="grid gap-3 rounded-xl border border-[var(--color-line)] bg-white p-4 sm:grid-cols-[1.5fr_0.8fr_0.8fr_auto] sm:items-end"
+              data-preset-row
+            >
+              <input type="hidden" name="presetId" value={preset.id} />
+              <div class="field">
+                <label>Jurisdiction / preset name</label>
+                <input
+                  name="presetName"
+                  required
+                  maxlength="80"
+                  placeholder="e.g. Idaho"
+                  value={preset.name}
+                />
+              </div>
+              <div class="field">
+                <label>Service rate (%)</label>
+                <input
+                  name="presetServiceRate"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.001"
+                  required
+                  value={formatTaxRateInput(preset.serviceRateMilliPct)}
+                />
+              </div>
+              <div class="field">
+                <label>Item rate (%)</label>
+                <input
+                  name="presetItemRate"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.001"
+                  required
+                  value={formatTaxRateInput(preset.itemRateMilliPct)}
+                />
+              </div>
+              <button
+                type="button"
+                class="btn btn-secondary py-2 text-xs text-rose-800 hover:border-rose-300"
+                data-remove-preset
+              >
+                Remove
+              </button>
+            </div>
+          ))
+        }
+      </div>
+
+      <p
+        class:list={[
+          "text-sm text-[var(--color-ink-muted)]",
+          presets.length > 0 && "hidden",
+        ]}
+        data-presets-empty
+      >
+        No named presets yet. Add presets like <em>Idaho (6% / 6%)</em> or <em>Oregon (0% / 0%)</em> to switch jurisdictions in one click.
+      </p>
+    </section>
+
+    <section class="panel grid gap-5">
+      <div>
+        <h2 class="text-lg font-semibold">Sales tax reporting defaults</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Sets the default view on <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/app/reports#sales-tax">Reports → Sales tax</a>. You can switch cadence or date basis anytime while viewing a report.
+        </p>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div class="field">
+          <label for="taxReportPeriod">Filing cadence</label>
+          <select id="taxReportPeriod" name="taxReportPeriod">
+            <option
+              value="monthly"
+              selected={workspace.taxReportPeriod === "monthly"}
+            >
+              Monthly
+            </option>
+            <option
+              value="quarterly"
+              selected={(workspace.taxReportPeriod ?? "quarterly") === "quarterly"}
+            >
+              Quarterly
+            </option>
+            <option
+              value="yearly"
+              selected={workspace.taxReportPeriod === "yearly"}
+            >
+              Yearly
+            </option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="taxReportBasis">Default reporting basis</label>
+          <select id="taxReportBasis" name="taxReportBasis">
+            <option
+              value="event_date"
+              selected={(workspace.taxReportBasis ?? "event_date") === "event_date"}
+            >
+              Event date (booked &amp; completed jobs)
+            </option>
+            <option
+              value="payment_date"
+              selected={workspace.taxReportBasis === "payment_date"}
+            >
+              Payment date (cash basis, proportional per payment)
+            </option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <div class="flex flex-wrap gap-3">
+      <button class="btn btn-primary" type="submit">Save tax settings</button>
+      <a class="btn btn-secondary" href="/app/reports#sales-tax">View sales tax report</a>
+    </div>
+
+    <template data-preset-template>
+      <div
+        class="grid gap-3 rounded-xl border border-[var(--color-line)] bg-white p-4 sm:grid-cols-[1.5fr_0.8fr_0.8fr_auto] sm:items-end"
+        data-preset-row
+      >
+        <input type="hidden" name="presetId" value="" />
+        <div class="field">
+          <label>Jurisdiction / preset name</label>
+          <input name="presetName" required maxlength="80" placeholder="e.g. Idaho" />
+        </div>
+        <div class="field">
+          <label>Service rate (%)</label>
+          <input
+            name="presetServiceRate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.001"
+            required
+            value="0"
+          />
+        </div>
+        <div class="field">
+          <label>Item rate (%)</label>
+          <input
+            name="presetItemRate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.001"
+            required
+            value="0"
+          />
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary py-2 text-xs text-rose-800 hover:border-rose-300"
+          data-remove-preset
+        >
+          Remove
+        </button>
+      </div>
+    </template>
+  </form>
+</AppLayout>
+
+<script>
+  const list = document.querySelector<HTMLElement>("[data-presets-list]");
+  const empty = document.querySelector<HTMLElement>("[data-presets-empty]");
+  const tpl = document.querySelector<HTMLTemplateElement>("[data-preset-template]");
+  const addBtn = document.querySelector<HTMLButtonElement>("[data-add-preset]");
+
+  function syncEmpty() {
+    if (!list || !empty) return;
+    empty.classList.toggle(
+      "hidden",
+      list.querySelectorAll("[data-preset-row]").length > 0,
+    );
+  }
+
+  list?.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.matches("[data-remove-preset]")) return;
+    target.closest("[data-preset-row]")?.remove();
+    syncEmpty();
+  });
+
+  addBtn?.addEventListener("click", () => {
+    if (!list || !tpl) return;
+    list.appendChild(tpl.content.cloneNode(true));
+    syncEmpty();
+    const inputs = list.querySelectorAll<HTMLInputElement>('input[name="presetName"]');
+    inputs[inputs.length - 1]?.focus();
+  });
+</script>

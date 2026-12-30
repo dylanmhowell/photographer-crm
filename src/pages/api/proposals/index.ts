@@ -73,6 +73,7 @@ export const POST: APIRoute = async (context) => {
       addonsSectionTitle: data.addonsSectionTitle,
       options: data.options,
       addons: data.addons,
+      taxPresetId: data.taxPresetId,
       paymentSchedule: data.paymentSchedule,
       automations: data.automations,
       contractBody: data.contractBody,

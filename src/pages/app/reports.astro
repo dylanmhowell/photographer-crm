@@ -5,6 +5,12 @@ import { inquiries, jobs, payments } from "../../db/schema";
 import { inquirySourceLabel, isInquiryBooked } from "../../lib/inquiries";
 import { formatCents } from "../../lib/money";
 import { requirePhotographerOrRedirect } from "../../lib/request";
+import {
+  buildSalesTaxReport,
+  normalizeTaxLabel,
+  normalizeTaxReportBasis,
+  normalizeTaxReportPeriod,
+} from "../../lib/tax";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -18,10 +24,30 @@ const [allPayments, openJobs, rawInquiries] = await Promise.all([
   }),
   db.query.jobs.findMany({
     where: and(eq(jobs.workspaceId, workspace.id), ne(jobs.status, "cancelled")),
-    columns: { id: true, eventDate: true },
+    columns: {
+      id: true,
+      title: true,
+      status: true,
+      eventDate: true,
+      packageTotalCents: true,
+      subtotalCents: true,
+      taxCents: true,
+      taxSnapshot: true,
+    },
     with: {
+      client: { columns: { name: true } },
       payments: {
-        columns: { status: true, amountCents: true, dueAt: true },
+        columns: {
+          id: true,
+          kind: true,
+          status: true,
+          amountCents: true,
+          subtotalCents: true,
+          taxCents: true,
+          dueAt: true,
+          paidAt: true,
+          updatedAt: true,
+        },
       },
     },
   }),
@@ -189,6 +215,58 @@ for (const inq of allInquiries) {
   if (inq.isBooked) bucket.booked += 1;
 }
 const maxMonthTotal = Math.max(1, ...inquiryMonths.map((m) => m.total));
+
+// --- Sales Tax ---
+const taxLabel = normalizeTaxLabel(workspace.taxLabel);
+const activeTaxPeriod = normalizeTaxReportPeriod(
+  Astro.url.searchParams.get("taxPeriod") ?? workspace.taxReportPeriod,
+);
+const activeTaxBasis = normalizeTaxReportBasis(
+  Astro.url.searchParams.get("taxBasis") ?? workspace.taxReportBasis,
+);
+const requestedTaxYear = Number(Astro.url.searchParams.get("taxYear"));
+const activeTaxYear =
+  Number.isInteger(requestedTaxYear) &&
+  requestedTaxYear >= 2000 &&
+  requestedTaxYear <= 2100
+    ? requestedTaxYear
+    : now.getUTCFullYear();
+
+const taxReport = buildSalesTaxReport({
+  jobs: openJobs.map((j) => ({
+    id: j.id,
+    title: j.title,
+    clientName: j.client?.name ?? "Client",
+    status: j.status,
+    eventDate: j.eventDate,
+    packageTotalCents: j.packageTotalCents,
+    subtotalCents: j.subtotalCents,
+    taxCents: j.taxCents,
+    taxSnapshot: j.taxSnapshot,
+    payments: j.payments,
+  })),
+  period: activeTaxPeriod,
+  basis: activeTaxBasis,
+  year: activeTaxYear,
+  timezone: workspace.timezone,
+});
+
+function taxReportUrl(overrides: {
+  period?: string;
+  basis?: string;
+  year?: number;
+}): string {
+  const params = new URLSearchParams();
+  if (Astro.url.searchParams.get("range")) {
+    params.set("range", Astro.url.searchParams.get("range")!);
+  }
+  params.set("taxPeriod", overrides.period ?? activeTaxPeriod);
+  params.set("taxBasis", overrides.basis ?? activeTaxBasis);
+  params.set("taxYear", String(overrides.year ?? activeTaxYear));
+  return `/app/reports?${params.toString()}#sales-tax`;
+}
+
+const taxCsvHref = `/api/reports/sales-tax.csv?period=${encodeURIComponent(activeTaxPeriod)}&basis=${encodeURIComponent(activeTaxBasis)}&year=${encodeURIComponent(String(activeTaxYear))}`;
 ---
 
 <AppLayout title="Reports" workspaceName={workspace.businessName ?? workspace.name}>
@@ -362,5 +440,257 @@ const maxMonthTotal = Math.max(1, ...inquiryMonths.map((m) => m.total));
         ))
       }
     </div>
+  </section>
+
+  <section id="sales-tax" class="mt-12 scroll-mt-6 space-y-4">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <h2 class="font-display text-2xl font-semibold tracking-tight">{taxLabel}</h2>
+        <p class="page-lede">
+          {activeTaxBasis === "event_date"
+            ? "Booked & completed jobs grouped by event date."
+            : "Completed payments grouped by payment date (cash basis, proportional tax)."}
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a class="btn btn-secondary !py-1.5 text-xs" href="/app/settings/taxes">
+          Tax settings
+        </a>
+        <a class="btn btn-primary !py-1.5 text-xs" href={taxCsvHref}>
+          Export CSV
+        </a>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-3">
+      <nav class="segmented" aria-label="Sales tax filing period">
+        {
+          (
+            [
+              { key: "monthly", label: "Monthly" },
+              { key: "quarterly", label: "Quarterly" },
+              { key: "yearly", label: "Yearly" },
+            ] as const
+          ).map((p) => (
+            <a
+              href={taxReportUrl({ period: p.key })}
+              aria-current={activeTaxPeriod === p.key ? "page" : undefined}
+            >
+              {p.label}
+            </a>
+          ))
+        }
+      </nav>
+
+      <nav class="segmented" aria-label="Sales tax reporting basis">
+        <a
+          href={taxReportUrl({ basis: "event_date" })}
+          aria-current={activeTaxBasis === "event_date" ? "page" : undefined}
+        >
+          Event date
+        </a>
+        <a
+          href={taxReportUrl({ basis: "payment_date" })}
+          aria-current={activeTaxBasis === "payment_date" ? "page" : undefined}
+        >
+          Payment date
+        </a>
+      </nav>
+
+      {
+        activeTaxPeriod !== "yearly" && (
+          <nav class="segmented" aria-label="Sales tax year">
+            {taxReport.availableYears.map((yr) => (
+              <a
+                href={taxReportUrl({ year: yr })}
+                aria-current={activeTaxYear === yr ? "page" : undefined}
+              >
+                {yr}
+              </a>
+            ))}
+          </nav>
+        )
+      }
+    </div>
+
+    <dl class="stat-strip">
+      <div>
+        <dt>Taxable sales</dt>
+        <dd>{formatCents(taxReport.totals.taxableSalesCents)}</dd>
+      </div>
+      <div>
+        <dt>Exempt sales</dt>
+        <dd>{formatCents(taxReport.totals.exemptSalesCents)}</dd>
+      </div>
+      <div>
+        <dt>{taxLabel}</dt>
+        <dd>{formatCents(taxReport.totals.taxCents)}</dd>
+      </div>
+      <div>
+        <dt>Gross total</dt>
+        <dd>{formatCents(taxReport.totals.grossCents)}</dd>
+        <p>
+          {taxReport.totals.count}{" "}
+          {activeTaxBasis === "payment_date"
+            ? taxReport.totals.count === 1 ? "payment" : "payments"
+            : taxReport.totals.count === 1 ? "job" : "jobs"}
+        </p>
+      </div>
+    </dl>
+
+    <div class="grid gap-4 lg:grid-cols-[1.45fr_1fr]">
+      <section class="panel overflow-x-auto">
+        <h3 class="mb-3 text-lg font-semibold">
+          {activeTaxPeriod === "monthly"
+            ? `Monthly breakdown (${activeTaxYear})`
+            : activeTaxPeriod === "quarterly"
+              ? `Quarterly breakdown (${activeTaxYear})`
+              : "Yearly breakdown"}
+        </h3>
+        <table class="w-full min-w-[30rem] text-sm">
+          <thead>
+            <tr class="text-left text-xs uppercase tracking-wide text-[var(--color-ink-muted)]">
+              <th class="pb-2 font-semibold">Period</th>
+              <th class="pb-2 text-right font-semibold">
+                {activeTaxBasis === "payment_date" ? "Payments" : "Jobs"}
+              </th>
+              <th class="pb-2 text-right font-semibold">Taxable</th>
+              <th class="pb-2 text-right font-semibold">Exempt</th>
+              <th class="pb-2 text-right font-semibold">{taxLabel}</th>
+              <th class="pb-2 text-right font-semibold">Gross</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--color-line)]">
+            {taxReport.periods.map((p) => (
+              <tr class:list={[p.count === 0 && "text-[var(--color-ink-muted)]/70"]}>
+                <td class="py-2 pr-2 font-semibold">{p.label}</td>
+                <td class="py-2 text-right tabular-nums">{p.count}</td>
+                <td class="py-2 text-right tabular-nums">{formatCents(p.taxableSalesCents)}</td>
+                <td class="py-2 text-right tabular-nums">{formatCents(p.exemptSalesCents)}</td>
+                <td class="py-2 text-right font-semibold tabular-nums">{formatCents(p.taxCents)}</td>
+                <td class="py-2 text-right tabular-nums">{formatCents(p.grossCents)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr class="border-t-2 border-[var(--color-line)] font-semibold">
+              <td class="pt-2.5 pr-2">Total</td>
+              <td class="pt-2.5 text-right tabular-nums">{taxReport.totals.count}</td>
+              <td class="pt-2.5 text-right tabular-nums">
+                {formatCents(taxReport.totals.taxableSalesCents)}
+              </td>
+              <td class="pt-2.5 text-right tabular-nums">
+                {formatCents(taxReport.totals.exemptSalesCents)}
+              </td>
+              <td class="pt-2.5 text-right tabular-nums">
+                {formatCents(taxReport.totals.taxCents)}
+              </td>
+              <td class="pt-2.5 text-right tabular-nums">
+                {formatCents(taxReport.totals.grossCents)}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </section>
+
+      <section class="panel overflow-x-auto">
+        <h3 class="mb-3 text-lg font-semibold">By jurisdiction</h3>
+        {
+          taxReport.jurisdictions.length === 0 ? (
+            <p class="text-sm text-[var(--color-ink-muted)]">
+              No booked jobs or completed payments in this period yet.
+            </p>
+          ) : (
+            <table class="w-full min-w-[20rem] text-sm">
+              <thead>
+                <tr class="text-left text-xs uppercase tracking-wide text-[var(--color-ink-muted)]">
+                  <th class="pb-2 font-semibold">Jurisdiction</th>
+                  <th class="pb-2 text-right font-semibold">Taxable</th>
+                  <th class="pb-2 text-right font-semibold">{taxLabel}</th>
+                  <th class="pb-2 text-right font-semibold">Gross</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--color-line)]">
+                {taxReport.jurisdictions.map((j) => (
+                  <tr>
+                    <td class="py-2 pr-2 font-semibold">
+                      {j.jurisdiction}
+                      <span class="block text-xs font-normal text-[var(--color-ink-muted)]">
+                        {j.count}{" "}
+                        {activeTaxBasis === "payment_date"
+                          ? j.count === 1 ? "payment" : "payments"
+                          : j.count === 1 ? "job" : "jobs"}
+                      </span>
+                    </td>
+                    <td class="py-2 text-right tabular-nums">{formatCents(j.taxableSalesCents)}</td>
+                    <td class="py-2 text-right font-semibold tabular-nums">{formatCents(j.taxCents)}</td>
+                    <td class="py-2 text-right tabular-nums">{formatCents(j.grossCents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        }
+      </section>
+    </div>
+
+    {
+      taxReport.rows.length > 0 && (
+        <details class="panel">
+          <summary class="cursor-pointer text-sm font-semibold">
+            Itemized {activeTaxBasis === "payment_date" ? "payments" : "jobs"} ({taxReport.rows.length})
+          </summary>
+          <div class="mt-3 overflow-x-auto">
+            <table class="w-full min-w-[36rem] text-xs">
+              <thead>
+                <tr class="border-b border-[var(--color-line)] text-left uppercase tracking-wide text-[var(--color-ink-muted)]">
+                  <th class="pb-2 font-semibold">
+                    {activeTaxBasis === "payment_date" ? "Paid" : "Event"}
+                  </th>
+                  <th class="pb-2 font-semibold">Job</th>
+                  <th class="pb-2 font-semibold">Jurisdiction</th>
+                  <th class="pb-2 text-right font-semibold">Taxable</th>
+                  <th class="pb-2 text-right font-semibold">Exempt</th>
+                  <th class="pb-2 text-right font-semibold">{taxLabel}</th>
+                  <th class="pb-2 text-right font-semibold">Gross</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--color-line)]">
+                {taxReport.rows.map((row) => (
+                  <tr>
+                    <td class="py-2 pr-2 whitespace-nowrap text-[var(--color-ink-muted)]">
+                      {row.date.toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        timeZone: workspace.timezone,
+                      })}
+                    </td>
+                    <td class="py-2 pr-2">
+                      <a
+                        class="font-semibold text-[var(--color-accent)] hover:underline"
+                        href={`/app/jobs/${encodeURIComponent(row.jobId)}`}
+                      >
+                        {row.jobTitle}
+                      </a>
+                      {row.paymentKind && (
+                        <span class="ml-1.5 capitalize text-[var(--color-ink-muted)]">
+                          ({row.paymentKind})
+                        </span>
+                      )}
+                    </td>
+                    <td class="py-2 pr-2 text-[var(--color-ink-muted)]">{row.jurisdiction}</td>
+                    <td class="py-2 text-right tabular-nums">{formatCents(row.taxableSalesCents)}</td>
+                    <td class="py-2 text-right tabular-nums">{formatCents(row.exemptSalesCents)}</td>
+                    <td class="py-2 text-right font-semibold tabular-nums">{formatCents(row.taxCents)}</td>
+                    <td class="py-2 text-right tabular-nums">{formatCents(row.grossCents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )
+    }
   </section>
 </AppLayout>

@@ -1,0 +1,386 @@
+---
+import type {
+  PackageAutomations,
+  PaymentSchedule,
+  TaxCategory,
+  TaxPreset,
+} from "../db/schema";
+import { CONTRACT_MERGE_FIELDS } from "../lib/studio";
+import {
+  describeTaxRates,
+  formatTaxRateInput,
+  TAX_EXEMPT_PRESET_ID,
+} from "../lib/tax";
+
+type Props = {
+  action: string;
+  submitLabel: string;
+  cancelHref: string;
+  taxPresets: TaxPreset[];
+  workspaceDefaultServiceRateMilliPct: number;
+  workspaceDefaultItemRateMilliPct: number;
+  initial: {
+    name: string;
+    description: string | null;
+    category: string;
+    priceCents: number;
+    taxCategory: TaxCategory;
+    taxPresetId: string | null;
+    taxRateOverrideMilliPct: number | null;
+    paymentSchedule: PaymentSchedule;
+    automations: PackageAutomations;
+    contractBody: string | null;
+    active: boolean;
+  };
+};
+
+const {
+  action,
+  submitLabel,
+  cancelHref,
+  taxPresets,
+  workspaceDefaultServiceRateMilliPct,
+  workspaceDefaultItemRateMilliPct,
+  initial,
+} = Astro.props;
+
+function centsToDollarString(cents: number): string {
+  const dollars = cents / 100;
+  return Number.isInteger(dollars) ? String(dollars) : dollars.toFixed(2);
+}
+
+const isRetainer = initial.paymentSchedule.mode === "retainer_then_final";
+const retainerType =
+  initial.paymentSchedule.mode === "retainer_then_final"
+    ? initial.paymentSchedule.retainerType
+    : "fixed";
+const retainerValueDisplay =
+  initial.paymentSchedule.mode === "retainer_then_final"
+    ? initial.paymentSchedule.retainerType === "fixed"
+      ? centsToDollarString(initial.paymentSchedule.retainerValue)
+      : String(initial.paymentSchedule.retainerValue)
+    : "1500";
+const finalDueDaysBefore =
+  initial.paymentSchedule.mode === "retainer_then_final"
+    ? initial.paymentSchedule.finalDueDaysBefore
+    : 30;
+const workspaceDefaultSummary = describeTaxRates({
+  serviceRateMilliPct: workspaceDefaultServiceRateMilliPct,
+  itemRateMilliPct: workspaceDefaultItemRateMilliPct,
+});
+---
+
+<form class="grid max-w-3xl gap-6" method="POST" action={action}>
+  <section class="panel grid gap-4">
+    <div>
+      <h2 class="text-lg font-semibold">Package details</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Creating a job from this package copies its price, tax rules, and payment schedule onto the job.
+      </p>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-[1.5fr_0.8fr_0.7fr]">
+      <div class="field">
+        <label for="name">Package name</label>
+        <input
+          id="name"
+          name="name"
+          required
+          maxlength="120"
+          placeholder="e.g. Wedding Photography"
+          value={initial.name}
+        />
+      </div>
+      <div class="field">
+        <label for="priceDollars">Price (pre-tax $)</label>
+        <input
+          id="priceDollars"
+          name="priceDollars"
+          type="number"
+          min="0"
+          step="0.01"
+          required
+          value={centsToDollarString(initial.priceCents)}
+        />
+      </div>
+      <div class="field">
+        <label for="category">Category</label>
+        <select id="category" name="category">
+          <option value="wedding" selected={initial.category === "wedding"}>Wedding</option>
+          <option value="portrait" selected={initial.category === "portrait"}>Portrait</option>
+          <option value="other" selected={initial.category === "other"}>Other</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="description">Description (optional)</label>
+      <textarea
+        id="description"
+        name="description"
+        rows="2"
+        maxlength="2000"
+      >{initial.description ?? ""}</textarea>
+    </div>
+
+    <label class="inline-flex w-fit items-center gap-2 text-sm font-semibold">
+      <input
+        type="checkbox"
+        name="active"
+        checked={initial.active}
+        class="h-4 w-4 accent-[var(--color-accent)]"
+      />
+      Active (available when creating a new job)
+    </label>
+  </section>
+
+  <section class="panel grid gap-4">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 class="text-lg font-semibold">Sales tax defaults</h2>
+        <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+          Choose how this package is taxed by default (you can still switch or remove tax per job, e.g. for out-of-state events).
+        </p>
+      </div>
+      <a class="text-xs font-semibold text-[var(--color-accent)] hover:underline" href="/app/settings/taxes">
+        Manage tax presets →
+      </a>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-3">
+      <div class="field">
+        <label for="taxCategory">Tax type</label>
+        <select id="taxCategory" name="taxCategory">
+          <option value="service" selected={initial.taxCategory === "service"}>
+            Service
+          </option>
+          <option value="item" selected={initial.taxCategory === "item"}>
+            Item / deliverable
+          </option>
+          <option value="exempt" selected={initial.taxCategory === "exempt"}>
+            Tax-exempt (0%)
+          </option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="taxPresetId">Default tax preset</label>
+        <select id="taxPresetId" name="taxPresetId">
+          <option value="" selected={!initial.taxPresetId}>
+            Studio default ({workspaceDefaultSummary})
+          </option>
+          <option
+            value={TAX_EXEMPT_PRESET_ID}
+            selected={initial.taxPresetId === TAX_EXEMPT_PRESET_ID}
+          >
+            Tax-exempt (0%)
+          </option>
+          {
+            taxPresets.map((preset) => (
+              <option
+                value={preset.id}
+                selected={initial.taxPresetId === preset.id}
+              >
+                {describeTaxRates({
+                  jurisdiction: preset.name,
+                  serviceRateMilliPct: preset.serviceRateMilliPct,
+                  itemRateMilliPct: preset.itemRateMilliPct,
+                })}
+              </option>
+            ))
+          }
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="taxRateOverride">Custom rate % (optional)</label>
+        <input
+          id="taxRateOverride"
+          name="taxRateOverride"
+          type="number"
+          min="0"
+          max="100"
+          step="0.001"
+          placeholder="Use preset / default"
+          value={formatTaxRateInput(initial.taxRateOverrideMilliPct)}
+        />
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Leave blank to inherit the preset/studio rate.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel grid gap-4">
+    <div>
+      <h2 class="text-lg font-semibold">Payment schedule &amp; automations</h2>
+    </div>
+
+    <div class="field">
+      <label for="paymentMode">Payment schedule</label>
+      <select id="paymentMode" name="paymentMode">
+        <option value="retainer_then_final" selected={isRetainer}>
+          Retainer to book + final balance before the event
+        </option>
+        <option value="pay_in_full" selected={!isRetainer}>
+          Pay in full on booking
+        </option>
+      </select>
+    </div>
+
+    <div
+      class:list={["grid gap-4 sm:grid-cols-3", !isRetainer && "hidden"]}
+      data-retainer-fields
+    >
+      <div class="field">
+        <label for="retainerType">Retainer type</label>
+        <select id="retainerType" name="retainerType">
+          <option value="fixed" selected={retainerType === "fixed"}>
+            Fixed dollar amount ($)
+          </option>
+          <option value="percent" selected={retainerType === "percent"}>
+            Percentage of total (%)
+          </option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="retainerValue" data-retainer-label>
+          {retainerType === "fixed" ? "Retainer amount ($)" : "Retainer percent (%)"}
+        </label>
+        <input
+          id="retainerValue"
+          name="retainerValue"
+          type="number"
+          min="1"
+          step={retainerType === "fixed" ? "0.01" : "1"}
+          value={retainerValueDisplay}
+        />
+      </div>
+      <div class="field">
+        <label for="finalDueDaysBefore">Final balance due (days before)</label>
+        <input
+          id="finalDueDaysBefore"
+          name="finalDueDaysBefore"
+          type="number"
+          min="0"
+          max="365"
+          step="1"
+          value={finalDueDaysBefore}
+        />
+      </div>
+    </div>
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="field">
+        <label for="questionnaireDaysBefore">Send questionnaire (days before event)</label>
+        <input
+          id="questionnaireDaysBefore"
+          name="questionnaireDaysBefore"
+          type="number"
+          min="0"
+          max="365"
+          step="1"
+          placeholder="Leave blank to disable"
+          value={initial.automations.questionnaireDaysBefore ?? ""}
+        />
+      </div>
+      <div class="field">
+        <label for="finalReminderDaysBeforeDue">Final payment reminder (days before due)</label>
+        <input
+          id="finalReminderDaysBeforeDue"
+          name="finalReminderDaysBeforeDue"
+          type="number"
+          min="0"
+          max="90"
+          step="1"
+          value={initial.automations.finalReminderDaysBeforeDue}
+        />
+      </div>
+    </div>
+  </section>
+
+  <section class="panel grid gap-4">
+    <div>
+      <h2 class="text-lg font-semibold">Contract template override (optional)</h2>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        Leave blank to use your studio's default contract from Settings.
+      </p>
+    </div>
+    <div class="field">
+      <label for="contractBody">Contract body</label>
+      <textarea
+        id="contractBody"
+        name="contractBody"
+        rows="8"
+        maxlength="50000"
+        placeholder="Leave blank to use your default studio contract..."
+      >{initial.contractBody ?? ""}</textarea>
+      <div class="mt-2 flex flex-wrap gap-1.5">
+        {
+          CONTRACT_MERGE_FIELDS.map((field) => (
+            <button
+              type="button"
+              data-pkg-contract-token={field.token}
+              title={`${field.label} — e.g. ${field.example}`}
+              class="cursor-pointer rounded-md border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2 py-1 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            >
+              {field.label}
+            </button>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <div class="flex flex-wrap gap-3">
+    <button class="btn btn-primary" type="submit">{submitLabel}</button>
+    <a class="btn btn-secondary" href={cancelHref}>Cancel</a>
+  </div>
+</form>
+
+<script>
+  const paymentMode = document.getElementById("paymentMode") as HTMLSelectElement | null;
+  const retainerFields = document.querySelector<HTMLElement>("[data-retainer-fields]");
+  const retainerType = document.getElementById("retainerType") as HTMLSelectElement | null;
+  const retainerLabel = document.querySelector<HTMLElement>("[data-retainer-label]");
+  const retainerValue = document.getElementById("retainerValue") as HTMLInputElement | null;
+
+  function syncPaymentFields() {
+    if (!paymentMode || !retainerFields) return;
+    const showRetainer = paymentMode.value === "retainer_then_final";
+    retainerFields.classList.toggle("hidden", !showRetainer);
+    if (retainerValue) retainerValue.required = showRetainer;
+  }
+
+  function syncRetainerType() {
+    if (!retainerType || !retainerLabel || !retainerValue) return;
+    if (retainerType.value === "percent") {
+      retainerLabel.textContent = "Retainer percent (%)";
+      retainerValue.step = "1";
+      retainerValue.max = "99";
+    } else {
+      retainerLabel.textContent = "Retainer amount ($)";
+      retainerValue.step = "0.01";
+      retainerValue.removeAttribute("max");
+    }
+  }
+
+  paymentMode?.addEventListener("change", syncPaymentFields);
+  retainerType?.addEventListener("change", syncRetainerType);
+  syncPaymentFields();
+  syncRetainerType();
+
+  const contractTextarea = document.getElementById("contractBody") as HTMLTextAreaElement | null;
+  document.querySelectorAll<HTMLButtonElement>("[data-pkg-contract-token]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const token = btn.dataset.pkgContractToken || "";
+      if (!contractTextarea || !token) return;
+      const start = contractTextarea.selectionStart ?? contractTextarea.value.length;
+      const end = contractTextarea.selectionEnd ?? contractTextarea.value.length;
+      contractTextarea.value = `${contractTextarea.value.slice(0, start)}${token}${contractTextarea.value.slice(end)}`;
+      const caret = start + token.length;
+      contractTextarea.focus();
+      contractTextarea.setSelectionRange(caret, caret);
+    });
+  });
+</script>

@@ -85,6 +85,13 @@
       "when": 1798594754864,
       "tag": "0011_security_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798605025270,
+      "tag": "0012_sales_tax",
+      "breakpoints": true
     }
   ]
 }

@@ -13,8 +13,10 @@ import {
   type PaymentSchedule,
   type ProposalSelection,
   type ProposalSnapshot,
+  type TaxCategory,
 } from "../db/schema";
 import { createClientToken, createId } from "./id";
+import { formatCents } from "./money";
 import { planPayments } from "./payments-schedule";
 import {
   canClientEditProposalSelection,
@@ -22,7 +24,19 @@ import {
   renderProposalContract,
 } from "./proposals";
 import { buildStudioMergeVars } from "./studio";
+import {
+  calculateJobTax,
+  resolveBaseTaxSnapshot,
+  resolveJobTotals,
+  type JobTaxSelectionInput,
+  type WorkspaceTaxConfig,
+} from "./tax";
 import { renderContractTemplate } from "./workspace";
+
+export type ProposalItemTaxOverride = {
+  taxCategory?: TaxCategory;
+  taxRateOverrideMilliPct?: number | null;
+};
 
 export type CreateJobInput = {
   workspaceId: string;
@@ -42,8 +56,14 @@ export type CreateJobInput = {
   eventDate: Date;
   title?: string;
   notes?: string;
-  /** Override package default total (cents) */
+  /** Override package default pre-tax subtotal (cents) */
   packageTotalCents?: number;
+  /** Optional job-level tax rule override (default / preset / exempt / custom) */
+  taxSelection?: JobTaxSelectionInput;
+  /** Optional product-level tax category override for this fixed package order */
+  itemTaxCategoryOverride?: TaxCategory | null;
+  /** Optional product-level custom rate override (milli-percent); null clears package override */
+  itemTaxRateOverrideMilliPct?: number | null;
 };
 
 export type CreateJobFromProposalInput = {
@@ -58,6 +78,10 @@ export type CreateJobFromProposalInput = {
   eventDate: Date;
   title?: string;
   notes?: string;
+  /** Optional job-level tax rule override (default / preset / exempt / custom) */
+  taxSelection?: JobTaxSelectionInput;
+  /** Optional per-product tax overrides keyed by option/addon id */
+  itemTaxOverrides?: Record<string, ProposalItemTaxOverride>;
 };
 
 async function upsertJobClient(
@@ -133,7 +157,7 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
 
   const clientId = await upsertJobClient(db, input);
 
-  const totalCents = input.packageTotalCents ?? pkg.priceCents;
+  const subtotalCents = input.packageTotalCents ?? pkg.priceCents;
   const schedule = pkg.paymentSchedule as PaymentSchedule;
   const automations = pkg.automations as PackageAutomations;
   const jobId = createId();
@@ -141,6 +165,27 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
   const title =
     input.title?.trim() ||
     `${pkg.name} — ${input.clientName}`;
+
+  const baseTax = resolveBaseTaxSnapshot(workspace, {
+    defaultPresetId: pkg.taxPresetId,
+    selection: input.taxSelection,
+  });
+  const lineTaxCategory = input.itemTaxCategoryOverride ?? pkg.taxCategory ?? "service";
+  const lineTaxRateOverride =
+    input.itemTaxRateOverrideMilliPct !== undefined
+      ? input.itemTaxRateOverrideMilliPct
+      : pkg.taxRateOverrideMilliPct;
+
+  const taxCalc = calculateJobTax(baseTax, [
+    {
+      id: pkg.id,
+      name: pkg.name,
+      kind: "package",
+      subtotalCents,
+      taxCategory: lineTaxCategory,
+      taxRateOverrideMilliPct: lineTaxRateOverride,
+    },
+  ]);
 
   const contractTemplate =
     pkg.contractBody || workspace.defaultContractBody || "Photography Agreement";
@@ -157,7 +202,10 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
     }),
     packageName: pkg.name,
     selectedAddons: "None",
-    packageTotal: `$${(totalCents / 100).toFixed(2)}`,
+    subtotal: formatCents(taxCalc.subtotalCents),
+    taxLabel: taxCalc.snapshot.label,
+    taxAmount: formatCents(taxCalc.taxCents),
+    packageTotal: formatCents(taxCalc.totalCents),
     paymentTerms: describePaymentTerms(schedule),
   });
 
@@ -169,7 +217,10 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
     title,
     status: "proposal",
     eventDate: input.eventDate,
-    packageTotalCents: totalCents,
+    subtotalCents: taxCalc.subtotalCents,
+    taxCents: taxCalc.taxCents,
+    packageTotalCents: taxCalc.totalCents,
+    taxSnapshot: taxCalc.snapshot,
     paymentSchedule: schedule,
     automations,
     clientToken,
@@ -177,7 +228,10 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
     notes: input.notes,
   });
 
-  const planned = planPayments(totalCents, schedule, input.eventDate);
+  const planned = planPayments(taxCalc.totalCents, schedule, input.eventDate, {
+    subtotalCents: taxCalc.subtotalCents,
+    taxCents: taxCalc.taxCents,
+  });
   if (planned.length) {
     await db.insert(payments).values(
       planned.map((p) => ({
@@ -187,6 +241,8 @@ export async function createJobFromPackage(db: Db, input: CreateJobInput) {
         kind: p.kind,
         status: "pending" as const,
         amountCents: p.amountCents,
+        subtotalCents: p.subtotalCents,
+        taxCents: p.taxCents,
         dueAt: p.dueAt,
       })),
     );
@@ -222,13 +278,42 @@ export async function createJobFromProposalTemplate(
   const contractTemplate =
     template.contractBody || workspace.defaultContractBody || "Photography Agreement";
 
+  const baseTax = resolveBaseTaxSnapshot(workspace, {
+    defaultPresetId: template.taxPresetId,
+    selection: input.taxSelection,
+  });
+
+  const overrides = input.itemTaxOverrides ?? {};
+  const snapshotOptions = template.options.map((opt) => {
+    const ov = overrides[opt.id];
+    if (!ov) return opt;
+    return {
+      ...opt,
+      ...(ov.taxCategory ? { taxCategory: ov.taxCategory } : {}),
+      ...(ov.taxRateOverrideMilliPct !== undefined
+        ? { taxRateOverrideMilliPct: ov.taxRateOverrideMilliPct }
+        : {}),
+    };
+  });
+  const snapshotAddons = template.addons.map((addon) => {
+    const ov = overrides[addon.id];
+    if (!ov) return addon;
+    return {
+      ...addon,
+      ...(ov.taxCategory ? { taxCategory: ov.taxCategory } : {}),
+      ...(ov.taxRateOverrideMilliPct !== undefined
+        ? { taxRateOverrideMilliPct: ov.taxRateOverrideMilliPct }
+        : {}),
+    };
+  });
+
   const snapshot: ProposalSnapshot = {
     templateName: template.name,
     intro: template.intro ?? null,
     packageSectionTitle: template.packageSectionTitle,
     addonsSectionTitle: template.addonsSectionTitle,
-    options: template.options,
-    addons: template.addons,
+    options: snapshotOptions,
+    addons: snapshotAddons,
     contractTemplate,
     questionnaireTemplate: template.questionnaireTemplate ?? undefined,
   };
@@ -248,7 +333,10 @@ export async function createJobFromProposalTemplate(
     title,
     status: "proposal",
     eventDate: input.eventDate,
+    subtotalCents: 0,
+    taxCents: 0,
     packageTotalCents: 0,
+    taxSnapshot: baseTax,
     paymentSchedule: schedule,
     automations,
     clientToken,
@@ -296,7 +384,13 @@ export async function applyProposalSelection(
 
   const uniqueAddonIds = Array.from(new Set(addonIds.filter(Boolean)));
   const addonById = new Map(snapshot.addons.map((a) => [a.id, a]));
-  const chosenAddons: { id: string; name: string; priceCents: number }[] = [];
+  const chosenAddons: {
+    id: string;
+    name: string;
+    priceCents: number;
+    taxCategory?: TaxCategory;
+    taxRateOverrideMilliPct?: number | null;
+  }[] = [];
 
   for (const addonId of uniqueAddonIds) {
     const addon = addonById.get(addonId);
@@ -307,17 +401,45 @@ export async function applyProposalSelection(
       id: addon.id,
       name: addon.name,
       priceCents: addon.priceCents,
+      ...(addon.taxCategory ? { taxCategory: addon.taxCategory } : {}),
+      ...(addon.taxRateOverrideMilliPct != null
+        ? { taxRateOverrideMilliPct: addon.taxRateOverrideMilliPct }
+        : {}),
     });
   }
 
-  const totalCents =
-    chosenOption.priceCents +
-    chosenAddons.reduce((sum, addon) => sum + addon.priceCents, 0);
+  const baseTax = job.taxSnapshot ?? resolveBaseTaxSnapshot(job.workspace);
+  const taxCalc = calculateJobTax(baseTax, [
+    {
+      id: chosenOption.id,
+      name: chosenOption.name,
+      kind: "package",
+      subtotalCents: chosenOption.priceCents,
+      taxCategory: chosenOption.taxCategory,
+      taxRateOverrideMilliPct: chosenOption.taxRateOverrideMilliPct,
+    },
+    ...chosenAddons.map((addon) => ({
+      id: addon.id,
+      name: addon.name,
+      kind: "addon" as const,
+      subtotalCents: addon.priceCents,
+      taxCategory: addon.taxCategory,
+      taxRateOverrideMilliPct: addon.taxRateOverrideMilliPct,
+    })),
+  ]);
+
+  const totalCents = taxCalc.totalCents;
 
   const selection: ProposalSelection = {
     packageOptionId: chosenOption.id,
     packageName: chosenOption.name,
     packagePriceCents: chosenOption.priceCents,
+    ...(chosenOption.taxCategory
+      ? { packageTaxCategory: chosenOption.taxCategory }
+      : {}),
+    ...(chosenOption.taxRateOverrideMilliPct != null
+      ? { packageTaxRateOverrideMilliPct: chosenOption.taxRateOverrideMilliPct }
+      : {}),
     addons: chosenAddons,
     confirmedAt: new Date().toISOString(),
   };
@@ -335,6 +457,9 @@ export async function applyProposalSelection(
     timezone: job.workspace.timezone,
     packageName: chosenOption.name,
     addons: chosenAddons,
+    subtotalCents: taxCalc.subtotalCents,
+    taxCents: taxCalc.taxCents,
+    taxLabel: taxCalc.snapshot.label,
     totalCents,
     schedule: job.paymentSchedule,
   });
@@ -344,7 +469,10 @@ export async function applyProposalSelection(
     .update(jobs)
     .set({
       proposalSelection: selection,
+      subtotalCents: taxCalc.subtotalCents,
+      taxCents: taxCalc.taxCents,
       packageTotalCents: totalCents,
+      taxSnapshot: taxCalc.snapshot,
       contractBody,
       // Reset any unsigned SignWell document so the new contract is signed.
       signwellDocumentId: null,
@@ -358,7 +486,10 @@ export async function applyProposalSelection(
     .delete(payments)
     .where(and(eq(payments.jobId, job.id), ne(payments.status, "completed")));
 
-  const planned = planPayments(totalCents, job.paymentSchedule, job.eventDate);
+  const planned = planPayments(totalCents, job.paymentSchedule, job.eventDate, {
+    subtotalCents: taxCalc.subtotalCents,
+    taxCents: taxCalc.taxCents,
+  });
   if (planned.length) {
     await db.insert(payments).values(
       planned.map((p) => ({
@@ -368,12 +499,208 @@ export async function applyProposalSelection(
         kind: p.kind,
         status: "pending" as const,
         amountCents: p.amountCents,
+        subtotalCents: p.subtotalCents,
+        taxCents: p.taxCents,
         dueAt: p.dueAt,
       })),
     );
   }
 
   return { ok: true, selection, totalCents };
+}
+
+export async function updateJobTax(
+  db: Db,
+  params: {
+    job: NonNullable<Awaited<ReturnType<typeof getJobForWorkspace>>>;
+    workspace: WorkspaceTaxConfig & {
+      id: string;
+      name: string;
+      businessName?: string | null;
+      legalName?: string | null;
+      photographerName?: string | null;
+      contactEmail?: string | null;
+      contactPhone?: string | null;
+      websiteUrl?: string | null;
+      studioAddress?: string | null;
+      instagramHandle?: string | null;
+      timezone: string;
+      defaultContractBody?: string | null;
+    };
+    taxSelection: JobTaxSelectionInput;
+    /** Optional fixed-package product override */
+    itemTaxCategoryOverride?: TaxCategory | null;
+    itemTaxRateOverrideMilliPct?: number | null;
+  },
+): Promise<{ ok: true } | { ok: false; reason: "payments_completed" }> {
+  const { job, workspace, taxSelection } = params;
+  if (job.payments.some((p) => p.status === "completed")) {
+    return { ok: false, reason: "payments_completed" };
+  }
+
+  const defaultPresetId =
+    job.package?.taxPresetId ?? job.proposalTemplate?.taxPresetId ?? null;
+  const baseTax = resolveBaseTaxSnapshot(workspace, {
+    defaultPresetId,
+    selection: taxSelection,
+  });
+
+  const now = new Date();
+
+  // Case 1: Interactive proposal awaiting client selection — update tax snapshot only.
+  if (job.proposalSnapshot && !job.proposalSelection) {
+    await db
+      .update(jobs)
+      .set({
+        taxSnapshot: baseTax,
+        updatedAt: now,
+      })
+      .where(and(eq(jobs.id, job.id), eq(jobs.workspaceId, workspace.id)));
+    return { ok: true };
+  }
+
+  // Case 2: Confirmed proposal selection or fixed package job.
+  let taxCalc;
+  let nextContractBody = job.contractBody;
+
+  if (job.proposalSelection) {
+    const sel = job.proposalSelection;
+    taxCalc = calculateJobTax(baseTax, [
+      {
+        id: sel.packageOptionId,
+        name: sel.packageName,
+        kind: "package",
+        subtotalCents: sel.packagePriceCents,
+        taxCategory: sel.packageTaxCategory,
+        taxRateOverrideMilliPct: sel.packageTaxRateOverrideMilliPct,
+      },
+      ...sel.addons.map((addon) => ({
+        id: addon.id,
+        name: addon.name,
+        kind: "addon" as const,
+        subtotalCents: addon.priceCents,
+        taxCategory: addon.taxCategory,
+        taxRateOverrideMilliPct: addon.taxRateOverrideMilliPct,
+      })),
+    ]);
+
+    if (!job.clientSignedAt && job.proposalSnapshot) {
+      const contractTemplate =
+        job.proposalSnapshot.contractTemplate ||
+        workspace.defaultContractBody ||
+        "Photography Agreement";
+      nextContractBody = renderProposalContract({
+        template: contractTemplate,
+        studio: workspace,
+        clientName: job.client.name,
+        eventDate: job.eventDate,
+        timezone: workspace.timezone,
+        packageName: sel.packageName,
+        addons: sel.addons,
+        subtotalCents: taxCalc.subtotalCents,
+        taxCents: taxCalc.taxCents,
+        taxLabel: taxCalc.snapshot.label,
+        totalCents: taxCalc.totalCents,
+        schedule: job.paymentSchedule,
+      });
+    }
+  } else {
+    const currentTotals = resolveJobTotals(job);
+    const existingLine = currentTotals.lines[0];
+    const lineCategory =
+      params.itemTaxCategoryOverride ??
+      existingLine?.taxCategory ??
+      job.package?.taxCategory ??
+      "service";
+    const lineRateOverride =
+      params.itemTaxRateOverrideMilliPct !== undefined
+        ? params.itemTaxRateOverrideMilliPct
+        : existingLine?.isOverride
+          ? existingLine.appliedRateMilliPct
+          : job.package?.taxRateOverrideMilliPct;
+
+    taxCalc = calculateJobTax(baseTax, [
+      {
+        id: job.package?.id,
+        name: existingLine?.name ?? job.package?.name ?? job.title,
+        kind: "package",
+        subtotalCents: currentTotals.subtotalCents,
+        taxCategory: lineCategory,
+        taxRateOverrideMilliPct: lineRateOverride,
+      },
+    ]);
+
+    if (!job.clientSignedAt) {
+      const contractTemplate =
+        job.package?.contractBody ||
+        workspace.defaultContractBody ||
+        "Photography Agreement";
+      nextContractBody = renderContractTemplate(contractTemplate, {
+        ...buildStudioMergeVars(workspace),
+        clientName: job.client.name,
+        eventDate: job.eventDate.toLocaleDateString("en-US", {
+          weekday: "long",
+          year: "numeric",
+          month: "long",
+          day: "numeric",
+          timeZone: workspace.timezone,
+        }),
+        packageName: job.package?.name ?? job.title,
+        selectedAddons: "None",
+        subtotal: formatCents(taxCalc.subtotalCents),
+        taxLabel: taxCalc.snapshot.label,
+        taxAmount: formatCents(taxCalc.taxCents),
+        packageTotal: formatCents(taxCalc.totalCents),
+        paymentTerms: describePaymentTerms(job.paymentSchedule),
+      });
+    }
+  }
+
+  await db
+    .update(jobs)
+    .set({
+      subtotalCents: taxCalc.subtotalCents,
+      taxCents: taxCalc.taxCents,
+      packageTotalCents: taxCalc.totalCents,
+      taxSnapshot: taxCalc.snapshot,
+      contractBody: nextContractBody,
+      ...(!job.clientSignedAt
+        ? { signwellDocumentId: null, signwellStatus: null }
+        : {}),
+      updatedAt: now,
+    })
+    .where(and(eq(jobs.id, job.id), eq(jobs.workspaceId, workspace.id)));
+
+  await db
+    .delete(payments)
+    .where(and(eq(payments.jobId, job.id), ne(payments.status, "completed")));
+
+  const planned = planPayments(
+    taxCalc.totalCents,
+    job.paymentSchedule,
+    job.eventDate,
+    {
+      subtotalCents: taxCalc.subtotalCents,
+      taxCents: taxCalc.taxCents,
+    },
+  );
+  if (planned.length) {
+    await db.insert(payments).values(
+      planned.map((p) => ({
+        id: createId(),
+        workspaceId: job.workspaceId,
+        jobId: job.id,
+        kind: p.kind,
+        status: "pending" as const,
+        amountCents: p.amountCents,
+        subtotalCents: p.subtotalCents,
+        taxCents: p.taxCents,
+        dueAt: p.dueAt,
+      })),
+    );
+  }
+
+  return { ok: true };
 }
 
 export async function getJobForWorkspace(db: Db, workspaceId: string, jobId: string) {

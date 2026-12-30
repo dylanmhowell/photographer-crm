@@ -31,12 +31,53 @@ export type PackageAutomations = {
   finalReminderDaysBeforeDue: number;
 };
 
+export type TaxCategory = "service" | "item" | "exempt";
+
+export type TaxReportPeriod = "monthly" | "quarterly" | "yearly";
+
+export type TaxReportBasis = "event_date" | "payment_date";
+
+export type TaxPreset = {
+  id: string;
+  name: string;
+  /** Thousandths of a percent (e.g. 6000 = 6%, 6875 = 6.875%) */
+  serviceRateMilliPct: number;
+  /** Thousandths of a percent (e.g. 6000 = 6%, 6875 = 6.875%) */
+  itemRateMilliPct: number;
+};
+
+export type JobTaxLineItem = {
+  id?: string;
+  name: string;
+  kind: "package" | "addon";
+  subtotalCents: number;
+  taxCategory: TaxCategory;
+  /** Effective tax rate applied to this line in thousandths of a percent */
+  appliedRateMilliPct: number;
+  taxCents: number;
+  /** True when a per-item custom rate override was explicitly set */
+  isOverride?: boolean;
+};
+
+export type JobTaxSnapshot = {
+  label: string;
+  jurisdiction: string | null;
+  presetId: string | null;
+  exempt: boolean;
+  serviceRateMilliPct: number;
+  itemRateMilliPct: number;
+  /** Itemized tax lines once package/selection is known */
+  lines?: JobTaxLineItem[];
+};
+
 export type ProposalPackageOption = {
   id: string;
   name: string;
   description?: string;
   priceCents: number;
   badge?: string;
+  taxCategory?: TaxCategory;
+  taxRateOverrideMilliPct?: number | null;
 };
 
 export type ProposalAddonOption = {
@@ -44,6 +85,8 @@ export type ProposalAddonOption = {
   name: string;
   description?: string;
   priceCents: number;
+  taxCategory?: TaxCategory;
+  taxRateOverrideMilliPct?: number | null;
 };
 
 export type ProposalSnapshot = {
@@ -66,10 +109,14 @@ export type ProposalSelection = {
   packageOptionId: string;
   packageName: string;
   packagePriceCents: number;
+  packageTaxCategory?: TaxCategory;
+  packageTaxRateOverrideMilliPct?: number | null;
   addons: {
     id: string;
     name: string;
     priceCents: number;
+    taxCategory?: TaxCategory;
+    taxRateOverrideMilliPct?: number | null;
   }[];
   confirmedAt: string;
 };
@@ -262,6 +309,28 @@ export const workspaces = pgTable(
   googleCalendarWriteId: text("google_calendar_write_id"),
   /** Optional read-only private iCal (.ics) URLs (Google Calendar, iCloud, Outlook) */
   externalIcalUrls: jsonb("external_ical_urls").$type<ExternalIcalFeed[]>(),
+  /** Client-facing tax label (e.g. "Sales tax", "GST", "VAT") */
+  taxLabel: text("tax_label").notNull().default("Sales tax"),
+  /** Default service tax rate in thousandths of a percent (6000 = 6%) */
+  defaultServiceTaxRateMilliPct: integer("default_service_tax_rate_milli_pct")
+    .notNull()
+    .default(0),
+  /** Default item/deliverable tax rate in thousandths of a percent (6000 = 6%) */
+  defaultItemTaxRateMilliPct: integer("default_item_tax_rate_milli_pct")
+    .notNull()
+    .default(0),
+  /** Reusable named tax presets (e.g. Idaho 6%, Oregon 0%) */
+  taxPresets: jsonb("tax_presets").$type<TaxPreset[]>().notNull().default([]),
+  /** Default filing period shown in Sales Tax reports */
+  taxReportPeriod: text("tax_report_period")
+    .$type<TaxReportPeriod>()
+    .notNull()
+    .default("quarterly"),
+  /** Default reporting basis for Sales Tax reports ("event_date" or "payment_date") */
+  taxReportBasis: text("tax_report_basis")
+    .$type<TaxReportBasis>()
+    .notNull()
+    .default("event_date"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -279,8 +348,17 @@ export const packages = pgTable(
     description: text("description"),
     /** wedding | portrait | other — for filtering, not payment logic */
     category: text("category").notNull().default("other"),
-    /** Default package total in cents */
+    /** Default package total in cents (pre-tax subtotal) */
     priceCents: integer("price_cents").notNull(),
+    /** Tax category: service | item | exempt */
+    taxCategory: text("tax_category")
+      .$type<TaxCategory>()
+      .notNull()
+      .default("service"),
+    /** Optional workspace tax preset id (null = workspace default rates) */
+    taxPresetId: text("tax_preset_id"),
+    /** Optional package-specific rate override in thousandths of a percent */
+    taxRateOverrideMilliPct: integer("tax_rate_override_milli_pct"),
     paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
     automations: jsonb("automations").$type<PackageAutomations>().notNull(),
     contractBody: text("contract_body"),
@@ -312,6 +390,8 @@ export const proposalTemplates = pgTable(
       .default("Optional add-ons"),
     options: jsonb("options").$type<ProposalPackageOption[]>().notNull(),
     addons: jsonb("addons").$type<ProposalAddonOption[]>().notNull().default([]),
+    /** Optional workspace tax preset id (null = workspace default rates; "__exempt__" = tax-exempt) */
+    taxPresetId: text("tax_preset_id"),
     paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
     automations: jsonb("automations").$type<PackageAutomations>().notNull(),
     contractBody: text("contract_body"),
@@ -372,8 +452,14 @@ export const jobs = pgTable(
     title: text("title").notNull(),
     status: jobStatusEnum("status").notNull().default("lead"),
     eventDate: timestamp("event_date", { withTimezone: true }).notNull(),
-    /** Snapshot of package pricing at booking time */
+    /** Snapshot of final grand total (subtotal + tax) at booking time */
     packageTotalCents: integer("package_total_cents").notNull(),
+    /** Pre-tax subtotal in cents */
+    subtotalCents: integer("subtotal_cents").notNull().default(0),
+    /** Total sales tax in cents */
+    taxCents: integer("tax_cents").notNull().default(0),
+    /** Frozen tax configuration and line-item breakdown for this job */
+    taxSnapshot: jsonb("tax_snapshot").$type<JobTaxSnapshot>(),
     paymentSchedule: jsonb("payment_schedule").$type<PaymentSchedule>().notNull(),
     automations: jsonb("automations").$type<PackageAutomations>().notNull(),
     /** Public client portal token */
@@ -454,6 +540,10 @@ export const payments = pgTable(
     kind: paymentKindEnum("kind").notNull(),
     status: paymentStatusEnum("status").notNull().default("pending"),
     amountCents: integer("amount_cents").notNull(),
+    /** Pre-tax portion of this payment in cents */
+    subtotalCents: integer("subtotal_cents").notNull().default(0),
+    /** Tax portion of this payment in cents */
+    taxCents: integer("tax_cents").notNull().default(0),
     dueAt: timestamp("due_at", { withTimezone: true }),
     paidAt: timestamp("paid_at", { withTimezone: true }),
     provider: text("provider").notNull().default("paypal"),

@@ -9,6 +9,7 @@ import {
   type ProposalPackageOption,
   type ProposalSelection,
   type ProposalSnapshot,
+  type TaxCategory,
 } from "../db/schema";
 import { createId } from "./id";
 import { dollarsToCents, formatCents } from "./money";
@@ -18,6 +19,15 @@ import {
   DEFAULT_WEDDING_SCHEDULE,
 } from "./payments-schedule";
 import { buildStudioMergeVars, type WorkspaceStudioInfo } from "./studio";
+import {
+  MAX_TAX_RATE_MILLI_PCT,
+  normalizeTaxCategory,
+  normalizeTaxLabel,
+  parseOptionalTaxRatePercent,
+  TAX_EXEMPT_PRESET_ID,
+} from "./tax";
+
+const taxCategorySchema = z.enum(["service", "item", "exempt"]);
 
 const optionSchema = z.object({
   id: z.string().trim().min(1).max(64),
@@ -25,6 +35,14 @@ const optionSchema = z.object({
   description: z.string().trim().max(500).optional(),
   priceCents: z.number().int().min(0).max(100_000_000),
   badge: z.string().trim().max(40).optional(),
+  taxCategory: taxCategorySchema.optional(),
+  taxRateOverrideMilliPct: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_TAX_RATE_MILLI_PCT)
+    .nullable()
+    .optional(),
 });
 
 const addonSchema = z.object({
@@ -32,6 +50,14 @@ const addonSchema = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(500).optional(),
   priceCents: z.number().int().min(0).max(100_000_000),
+  taxCategory: taxCategorySchema.optional(),
+  taxRateOverrideMilliPct: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_TAX_RATE_MILLI_PCT)
+    .nullable()
+    .optional(),
 });
 
 export type ParsedProposalTemplate = {
@@ -41,6 +67,7 @@ export type ParsedProposalTemplate = {
   addonsSectionTitle: string;
   options: ProposalPackageOption[];
   addons: ProposalAddonOption[];
+  taxPresetId: string | null;
   paymentSchedule: PaymentSchedule;
   automations: PackageAutomations;
   contractBody: string | null;
@@ -103,6 +130,7 @@ export function buildWeddingProposalPreset(): ParsedProposalTemplate {
     ],
     paymentSchedule: DEFAULT_WEDDING_SCHEDULE,
     automations: DEFAULT_WEDDING_AUTOMATIONS,
+    taxPresetId: null,
     contractBody: null,
     active: true,
   };
@@ -142,6 +170,7 @@ export type ProposalTemplateParseResult =
         | "invalid_proposal_template"
         | "proposal_options_required"
         | "invalid_amount"
+        | "invalid_tax_rate"
         | "invalid_payment_schedule";
     };
 
@@ -186,12 +215,22 @@ export function parseProposalTemplateForm(
     form.get("active") === "true" ||
     form.get("active") === "1";
 
+  const taxPresetRaw = String(form.get("taxPresetId") ?? "").trim();
+  const taxPresetId =
+    taxPresetRaw === ""
+      ? null
+      : taxPresetRaw === TAX_EXEMPT_PRESET_ID
+        ? TAX_EXEMPT_PRESET_ID
+        : taxPresetRaw.slice(0, 64);
+
   // Required package options
   const optIds = form.getAll("optionId").map((v) => String(v).trim());
   const optNames = form.getAll("optionName").map((v) => String(v).trim());
   const optPrices = form.getAll("optionPrice").map((v) => String(v).trim());
   const optDescs = form.getAll("optionDescription").map((v) => String(v).trim());
   const optBadges = form.getAll("optionBadge").map((v) => String(v).trim());
+  const optTaxCategories = form.getAll("optionTaxCategory").map((v) => String(v).trim());
+  const optTaxOverrides = form.getAll("optionTaxRateOverride").map((v) => String(v).trim());
 
   const options: ProposalPackageOption[] = [];
   const seenOptionIds = new Set<string>();
@@ -212,6 +251,12 @@ export function parseProposalTemplateForm(
       return { ok: false, errorCode: "invalid_amount" };
     }
 
+    const taxCategory: TaxCategory = normalizeTaxCategory(optTaxCategories[i]);
+    const taxRateOverrideMilliPct = parseOptionalTaxRatePercent(optTaxOverrides[i]);
+    if (taxRateOverrideMilliPct === undefined) {
+      return { ok: false, errorCode: "invalid_tax_rate" };
+    }
+
     let id = optIds[i] || createId();
     if (seenOptionIds.has(id)) id = createId();
     seenOptionIds.add(id);
@@ -222,6 +267,8 @@ export function parseProposalTemplateForm(
       description: optDesc || undefined,
       priceCents,
       badge: optBadge || undefined,
+      taxCategory,
+      ...(taxRateOverrideMilliPct !== null ? { taxRateOverrideMilliPct } : {}),
     });
     if (!parsedOpt.success) {
       return { ok: false, errorCode: "invalid_proposal_template" };
@@ -238,6 +285,8 @@ export function parseProposalTemplateForm(
   const addonNames = form.getAll("addonName").map((v) => String(v).trim());
   const addonPrices = form.getAll("addonPrice").map((v) => String(v).trim());
   const addonDescs = form.getAll("addonDescription").map((v) => String(v).trim());
+  const addonTaxCategories = form.getAll("addonTaxCategory").map((v) => String(v).trim());
+  const addonTaxOverrides = form.getAll("addonTaxRateOverride").map((v) => String(v).trim());
 
   const addons: ProposalAddonOption[] = [];
   const seenAddonIds = new Set<string>();
@@ -257,6 +306,12 @@ export function parseProposalTemplateForm(
       return { ok: false, errorCode: "invalid_amount" };
     }
 
+    const taxCategory: TaxCategory = normalizeTaxCategory(addonTaxCategories[i]);
+    const taxRateOverrideMilliPct = parseOptionalTaxRatePercent(addonTaxOverrides[i]);
+    if (taxRateOverrideMilliPct === undefined) {
+      return { ok: false, errorCode: "invalid_tax_rate" };
+    }
+
     let id = addonIds[i] || createId();
     if (seenAddonIds.has(id)) id = createId();
     seenAddonIds.add(id);
@@ -266,6 +321,8 @@ export function parseProposalTemplateForm(
       name: addonName,
       description: addonDesc || undefined,
       priceCents,
+      taxCategory,
+      ...(taxRateOverrideMilliPct !== null ? { taxRateOverrideMilliPct } : {}),
     });
     if (!parsedAddon.success) {
       return { ok: false, errorCode: "invalid_proposal_template" };
@@ -356,6 +413,7 @@ export function parseProposalTemplateForm(
       addonsSectionTitle,
       options,
       addons,
+      taxPresetId,
       paymentSchedule,
       automations: {
         questionnaireDaysBefore,
@@ -414,6 +472,9 @@ export function renderProposalContract(params: {
   packageName: string;
   addons: { name: string; priceCents: number }[];
   totalCents: number;
+  subtotalCents?: number;
+  taxCents?: number;
+  taxLabel?: string;
   schedule: PaymentSchedule;
 }): string {
   const addonsSummary = params.addons.length
@@ -425,6 +486,9 @@ export function renderProposalContract(params: {
     !hasAddonsPlaceholder && params.addons.length > 0
       ? `${params.packageName} + ${params.addons.map((a) => a.name).join(", ")}`
       : params.packageName;
+
+  const subtotalCents = params.subtotalCents ?? params.totalCents;
+  const taxCents = params.taxCents ?? 0;
 
   const vars: Record<string, string> = {
     ...buildStudioMergeVars(params.studio),
@@ -438,6 +502,9 @@ export function renderProposalContract(params: {
     }),
     packageName: packageNameForContract,
     selectedAddons: addonsSummary,
+    subtotal: formatCents(subtotalCents),
+    taxLabel: normalizeTaxLabel(params.taxLabel),
+    taxAmount: formatCents(taxCents),
     packageTotal: formatCents(params.totalCents),
     paymentTerms: describePaymentTerms(params.schedule),
   };

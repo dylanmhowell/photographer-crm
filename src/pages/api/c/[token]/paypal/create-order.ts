@@ -11,6 +11,7 @@ import {
   PAYPAL_ALLOWED_HOSTS,
 } from "../../../../../lib/paypal";
 import { getAppContext } from "../../../../../lib/request";
+import { resolvePaymentAmounts } from "../../../../../lib/tax";
 import {
   checkEdgeRateLimit,
   getClientIp,
@@ -62,8 +63,11 @@ export const POST: APIRoute = async (context) => {
   }
 
   try {
+    const paymentAmounts = resolvePaymentAmounts(payment);
     const order = await createPayPalOrder(env, {
-      amountCents: payment.amountCents,
+      amountCents: paymentAmounts.amountCents,
+      subtotalCents: paymentAmounts.subtotalCents,
+      taxCents: paymentAmounts.taxCents,
       description: `${job.title} — ${payment.kind}`,
       customId: payment.id,
       returnUrl: new URL(

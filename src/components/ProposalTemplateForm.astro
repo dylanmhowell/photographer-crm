@@ -4,13 +4,22 @@ import type {
   PaymentSchedule,
   ProposalAddonOption,
   ProposalPackageOption,
+  TaxPreset,
 } from "../db/schema";
 import { CONTRACT_MERGE_FIELDS } from "../lib/studio";
+import {
+  describeTaxRates,
+  formatTaxRateInput,
+  TAX_EXEMPT_PRESET_ID,
+} from "../lib/tax";
 
 type Props = {
   action: string;
   submitLabel: string;
   cancelHref: string;
+  taxPresets?: TaxPreset[];
+  workspaceDefaultServiceRateMilliPct?: number;
+  workspaceDefaultItemRateMilliPct?: number;
   initial: {
     name: string;
     intro: string | null;
@@ -18,6 +27,7 @@ type Props = {
     addonsSectionTitle: string;
     options: ProposalPackageOption[];
     addons: ProposalAddonOption[];
+    taxPresetId?: string | null;
     paymentSchedule: PaymentSchedule;
     automations: PackageAutomations;
     contractBody: string | null;
@@ -25,7 +35,20 @@ type Props = {
   };
 };
 
-const { action, submitLabel, cancelHref, initial } = Astro.props;
+const {
+  action,
+  submitLabel,
+  cancelHref,
+  taxPresets = [],
+  workspaceDefaultServiceRateMilliPct = 0,
+  workspaceDefaultItemRateMilliPct = 0,
+  initial,
+} = Astro.props;
+
+const workspaceDefaultTaxSummary = describeTaxRates({
+  serviceRateMilliPct: workspaceDefaultServiceRateMilliPct,
+  itemRateMilliPct: workspaceDefaultItemRateMilliPct,
+});
 
 function centsToDollarString(cents: number): string {
   const dollars = cents / 100;
@@ -113,6 +136,42 @@ const finalDueDaysBefore =
       />
       Active (available when sending a new proposal)
     </label>
+
+    <div class="border-t border-[var(--color-line)] pt-4">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <label for="taxPresetId" class="text-sm font-semibold text-[var(--color-ink-muted)]">
+          Default sales tax preset
+        </label>
+        <a class="text-xs font-semibold text-[var(--color-accent)] hover:underline" href="/app/settings/taxes">
+          Manage presets →
+        </a>
+      </div>
+      <select id="taxPresetId" name="taxPresetId" class="mt-1.5 w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm">
+        <option value="" selected={!initial.taxPresetId}>
+          Studio default ({workspaceDefaultTaxSummary})
+        </option>
+        <option
+          value={TAX_EXEMPT_PRESET_ID}
+          selected={initial.taxPresetId === TAX_EXEMPT_PRESET_ID}
+        >
+          Tax-exempt (0%)
+        </option>
+        {
+          taxPresets.map((preset) => (
+            <option value={preset.id} selected={initial.taxPresetId === preset.id}>
+              {describeTaxRates({
+                jurisdiction: preset.name,
+                serviceRateMilliPct: preset.serviceRateMilliPct,
+                itemRateMilliPct: preset.itemRateMilliPct,
+              })}
+            </option>
+          ))
+        }
+      </select>
+      <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+        Applied to proposals created from this template. You can still switch presets, remove tax (e.g. for Oregon), or override individual products per job.
+      </p>
+    </div>
   </section>
 
   <section class="panel grid gap-4">
@@ -174,6 +233,34 @@ const finalDueDaysBefore =
                 maxlength="500"
                 placeholder="What's included in this tier?"
               >{opt.description ?? ""}</textarea>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div class="field">
+                <label>Tax type</label>
+                <select name="optionTaxCategory">
+                  <option value="service" selected={(opt.taxCategory ?? "service") === "service"}>
+                    Service
+                  </option>
+                  <option value="item" selected={opt.taxCategory === "item"}>
+                    Item / deliverable
+                  </option>
+                  <option value="exempt" selected={opt.taxCategory === "exempt"}>
+                    Tax-exempt (0%)
+                  </option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Custom tax % (optional)</label>
+                <input
+                  name="optionTaxRateOverride"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.001"
+                  placeholder="Inherit preset / default"
+                  value={formatTaxRateInput(opt.taxRateOverrideMilliPct)}
+                />
+              </div>
             </div>
             <div class="flex justify-end gap-2">
               <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>
@@ -246,6 +333,34 @@ const finalDueDaysBefore =
                 maxlength="500"
                 placeholder="Briefly describe this add-on."
               >{addon.description ?? ""}</textarea>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div class="field">
+                <label>Tax type</label>
+                <select name="addonTaxCategory">
+                  <option value="service" selected={(addon.taxCategory ?? "service") === "service"}>
+                    Service
+                  </option>
+                  <option value="item" selected={addon.taxCategory === "item"}>
+                    Item / deliverable
+                  </option>
+                  <option value="exempt" selected={addon.taxCategory === "exempt"}>
+                    Tax-exempt (0%)
+                  </option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Custom tax % (optional)</label>
+                <input
+                  name="addonTaxRateOverride"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.001"
+                  placeholder="Inherit preset / default"
+                  value={formatTaxRateInput(addon.taxRateOverrideMilliPct)}
+                />
+              </div>
             </div>
             <div class="flex justify-end gap-2">
               <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>
@@ -439,6 +554,20 @@ const finalDueDaysBefore =
         <label>Description (optional)</label>
         <textarea name="optionDescription" rows="2" maxlength="500" placeholder="What's included in this tier?"></textarea>
       </div>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="field">
+          <label>Tax type</label>
+          <select name="optionTaxCategory">
+            <option value="service" selected>Service</option>
+            <option value="item">Item / deliverable</option>
+            <option value="exempt">Tax-exempt (0%)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Custom tax % (optional)</label>
+          <input name="optionTaxRateOverride" type="number" min="0" max="100" step="0.001" placeholder="Inherit preset / default" />
+        </div>
+      </div>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>Move up</button>
         <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-down>Move down</button>
@@ -463,6 +592,20 @@ const finalDueDaysBefore =
       <div class="field">
         <label>Description (optional)</label>
         <textarea name="addonDescription" rows="2" maxlength="500" placeholder="Briefly describe this add-on."></textarea>
+      </div>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="field">
+          <label>Tax type</label>
+          <select name="addonTaxCategory">
+            <option value="service" selected>Service</option>
+            <option value="item">Item / deliverable</option>
+            <option value="exempt">Tax-exempt (0%)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Custom tax % (optional)</label>
+          <input name="addonTaxRateOverride" type="number" min="0" max="100" step="0.001" placeholder="Inherit preset / default" />
+        </div>
       </div>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-secondary py-1.5 text-xs" data-move-up>Move up</button>

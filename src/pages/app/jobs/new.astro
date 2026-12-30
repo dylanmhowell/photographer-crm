@@ -7,6 +7,13 @@ import { resolveError } from "../../../lib/notices";
 import { describeSchedule } from "../../../lib/payments-schedule";
 import { proposalPriceRange } from "../../../lib/proposals";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
+import {
+  describeTaxRates,
+  formatTaxRate,
+  formatTaxRateInput,
+  resolveBaseTaxSnapshot,
+  resolveLineRateMilliPct,
+} from "../../../lib/tax";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -47,9 +54,55 @@ const requestedTemplateId =
 const selectedTemplate =
   templates.find((t) => t.id === requestedTemplateId) ?? null;
 
+const requestedPackageId =
+  Astro.url.searchParams.get("packageId")?.trim() || "";
+const selectedPackage =
+  pkgs.find((p) => p.id === requestedPackageId) ?? null;
+
 const defaultSource: "template" | "package" = selectedTemplate
   ? "template"
   : "package";
+
+const taxPresets = workspace.taxPresets ?? [];
+const templatesTaxMeta = templates.map((tpl) => {
+  const base = resolveBaseTaxSnapshot(workspace, { defaultPresetId: tpl.taxPresetId });
+  return {
+    id: tpl.id,
+    defaultSummary: describeTaxRates({
+      jurisdiction: base.jurisdiction,
+      serviceRateMilliPct: base.serviceRateMilliPct,
+      itemRateMilliPct: base.itemRateMilliPct,
+      exempt: base.exempt,
+    }),
+    items: [
+      ...tpl.options.map((o) => ({
+        id: o.id,
+        name: o.name,
+        kind: "Package",
+        taxCategory: o.taxCategory ?? "service",
+        taxRateOverride: formatTaxRateInput(o.taxRateOverrideMilliPct),
+      })),
+      ...tpl.addons.map((a) => ({
+        id: a.id,
+        name: a.name,
+        kind: "Add-on",
+        taxCategory: a.taxCategory ?? "service",
+        taxRateOverride: formatTaxRateInput(a.taxRateOverrideMilliPct),
+      })),
+    ],
+  };
+});
+
+function describePackageTax(pkg: (typeof pkgs)[number]): string {
+  const base = resolveBaseTaxSnapshot(workspace, { defaultPresetId: pkg.taxPresetId });
+  const line = resolveLineRateMilliPct(base, {
+    taxCategory: pkg.taxCategory,
+    taxRateOverrideMilliPct: pkg.taxRateOverrideMilliPct,
+  });
+  return base.jurisdiction
+    ? `${base.jurisdiction} ${formatTaxRate(line.rateMilliPct)}`
+    : formatTaxRate(line.rateMilliPct);
+}
 
 const error = resolveError(Astro.url.searchParams.get("error"));
 ---
@@ -180,8 +233,8 @@ const error = resolveError(Astro.url.searchParams.get("error"));
       >
         {
           pkgs.map((pkg) => (
-            <option value={pkg.id}>
-              {pkg.name} — {formatCents(pkg.priceCents)} · {describeSchedule(pkg.paymentSchedule)}
+            <option value={pkg.id} selected={selectedPackage?.id === pkg.id}>
+              {pkg.name} — {formatCents(pkg.priceCents)} · {describeSchedule(pkg.paymentSchedule)} · Tax: {describePackageTax(pkg)}
             </option>
           ))
         }
@@ -279,7 +332,7 @@ const error = resolveError(Astro.url.searchParams.get("error"));
         class:list={["field", defaultSource !== "package" && "hidden"]}
         data-package-override
       >
-        <label for="packageTotalDollars">Package total (optional override)</label>
+        <label for="packageTotalDollars">Package subtotal (optional pre-tax override)</label>
         <input
           id="packageTotalDollars"
           name="packageTotalDollars"
@@ -289,6 +342,128 @@ const error = resolveError(Astro.url.searchParams.get("error"));
           placeholder="Leave blank to use package price"
         />
       </div>
+    </div>
+
+    <div
+      class="rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)]/50 p-4 space-y-4"
+      data-tax-section
+      data-templates-tax={JSON.stringify(templatesTaxMeta)}
+    >
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <p class="text-sm font-semibold">Sales tax</p>
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Uses your package or template default unless you switch jurisdictions (e.g. Oregon 0%) or customize rates here.
+          </p>
+        </div>
+        <a class="text-xs font-semibold text-[var(--color-accent)] hover:underline" href="/app/settings/taxes">
+          Tax presets →
+        </a>
+      </div>
+
+      <div class="field">
+        <label for="taxMode">Tax rule for this job</label>
+        <select id="taxMode" name="taxMode">
+          <option value="default" selected>Use package / template default</option>
+          {
+            taxPresets.map((preset) => (
+              <option value={`preset:${preset.id}`}>
+                {describeTaxRates({
+                  jurisdiction: preset.name,
+                  serviceRateMilliPct: preset.serviceRateMilliPct,
+                  itemRateMilliPct: preset.itemRateMilliPct,
+                })}
+              </option>
+            ))
+          }
+          <option value="exempt">Tax-exempt (0% — e.g. out-of-state / Oregon)</option>
+          <option value="custom">Custom rates for this job</option>
+        </select>
+      </div>
+
+      <div class="hidden grid gap-4 sm:grid-cols-3" data-tax-custom-fields>
+        <div class="field">
+          <label for="taxJurisdiction">Jurisdiction label (optional)</label>
+          <input
+            id="taxJurisdiction"
+            name="taxJurisdiction"
+            maxlength="80"
+            placeholder="e.g. Oregon or Boise County"
+          />
+        </div>
+        <div class="field" data-tax-rate-inputs>
+          <label for="customServiceTaxRate">Service rate (%)</label>
+          <input
+            id="customServiceTaxRate"
+            name="customServiceTaxRate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.001"
+            value={formatTaxRateInput(workspace.defaultServiceTaxRateMilliPct ?? 0)}
+          />
+        </div>
+        <div class="field" data-tax-rate-inputs>
+          <label for="customItemTaxRate">Item rate (%)</label>
+          <input
+            id="customItemTaxRate"
+            name="customItemTaxRate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.001"
+            value={formatTaxRateInput(workspace.defaultItemTaxRateMilliPct ?? 0)}
+          />
+        </div>
+      </div>
+
+      <details
+        class:list={[
+          "rounded-lg border border-[var(--color-line)] bg-white p-3 text-sm",
+          defaultSource !== "package" && "hidden",
+        ]}
+        data-package-tax-override
+      >
+        <summary class="cursor-pointer font-semibold text-xs text-[var(--color-ink-muted)]">
+          Override tax type or rate for this package (optional)
+        </summary>
+        <div class="mt-3 grid gap-3 sm:grid-cols-2">
+          <div class="field">
+            <label for="itemTaxCategoryOverride">Tax type override</label>
+            <select id="itemTaxCategoryOverride" name="itemTaxCategoryOverride">
+              <option value="">Inherit from package</option>
+              <option value="service">Service</option>
+              <option value="item">Item / deliverable</option>
+              <option value="exempt">Tax-exempt (0%)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="itemTaxRateOverride">Custom rate % (optional)</label>
+            <input
+              id="itemTaxRateOverride"
+              name="itemTaxRateOverride"
+              type="number"
+              min="0"
+              max="100"
+              step="0.001"
+              placeholder="Inherit job / preset rate"
+            />
+          </div>
+        </div>
+      </details>
+
+      <details
+        class:list={[
+          "rounded-lg border border-[var(--color-line)] bg-white p-3 text-sm",
+          defaultSource !== "template" && "hidden",
+        ]}
+        data-proposal-tax-overrides
+      >
+        <summary class="cursor-pointer font-semibold text-xs text-[var(--color-ink-muted)]">
+          Override tax on individual packages or add-ons for this proposal (optional)
+        </summary>
+        <div class="mt-3 space-y-2.5" data-proposal-tax-items></div>
+      </details>
     </div>
 
     <div class="field">
@@ -313,10 +488,103 @@ const error = resolveError(Astro.url.searchParams.get("error"));
   const templateSection = document.querySelector<HTMLElement>("[data-template-section]");
   const packageSection = document.querySelector<HTMLElement>("[data-package-section]");
   const packageOverride = document.querySelector<HTMLElement>("[data-package-override]");
+  const packageTaxOverride = document.querySelector<HTMLElement>("[data-package-tax-override]");
+  const proposalTaxOverrides = document.querySelector<HTMLElement>("[data-proposal-tax-overrides]");
+  const proposalTaxItemsContainer = document.querySelector<HTMLElement>("[data-proposal-tax-items]");
+  const taxSection = document.querySelector<HTMLElement>("[data-tax-section]");
+  const taxModeSelect = document.getElementById("taxMode") as HTMLSelectElement | null;
+  const taxCustomFields = document.querySelector<HTMLElement>("[data-tax-custom-fields]");
+  const taxRateInputBoxes = document.querySelectorAll<HTMLElement>("[data-tax-rate-inputs]");
   const templateSelect = document.getElementById(
     "proposalTemplateId",
   ) as HTMLSelectElement | null;
   const packageSelect = document.getElementById("packageId") as HTMLSelectElement | null;
+
+  type TemplateTaxMeta = {
+    id: string;
+    defaultSummary: string;
+    items: {
+      id: string;
+      name: string;
+      kind: string;
+      taxCategory: string;
+      taxRateOverride: string;
+    }[];
+  };
+
+  let templatesTaxMeta: TemplateTaxMeta[] = [];
+  try {
+    templatesTaxMeta = JSON.parse(taxSection?.dataset.templatesTax ?? "[]");
+  } catch {
+    templatesTaxMeta = [];
+  }
+
+  function renderProposalTaxOverrides() {
+    if (!proposalTaxItemsContainer || !templateSelect) return;
+    const tpl = templatesTaxMeta.find((t) => t.id === templateSelect.value);
+    proposalTaxItemsContainer.replaceChildren();
+    if (!tpl || tpl.items.length === 0) return;
+
+    for (const item of tpl.items) {
+      const row = document.createElement("div");
+      row.className = "grid gap-2 sm:grid-cols-[1.4fr_1fr_0.8fr] sm:items-end border-t border-[var(--color-line)] pt-2 first:border-0 first:pt-0";
+
+      const idInput = document.createElement("input");
+      idInput.type = "hidden";
+      idInput.name = "proposalTaxItemId";
+      idInput.value = item.id;
+      row.appendChild(idInput);
+
+      const labelBox = document.createElement("div");
+      const title = document.createElement("p");
+      title.className = "text-xs font-semibold text-[var(--color-ink)]";
+      title.textContent = item.name;
+      const sub = document.createElement("p");
+      sub.className = "text-[11px] text-[var(--color-ink-muted)]";
+      sub.textContent = `${item.kind} · template default: ${item.taxCategory}${item.taxRateOverride ? ` (${item.taxRateOverride}%)` : ""}`;
+      labelBox.appendChild(title);
+      labelBox.appendChild(sub);
+      row.appendChild(labelBox);
+
+      const catSelect = document.createElement("select");
+      catSelect.name = "proposalTaxItemCategory";
+      catSelect.className = "rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-xs";
+      for (const [val, label] of [
+        ["", "Keep template default"],
+        ["service", "Service"],
+        ["item", "Item / deliverable"],
+        ["exempt", "Tax-exempt (0%)"],
+      ]) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = label;
+        catSelect.appendChild(opt);
+      }
+      row.appendChild(catSelect);
+
+      const rateInput = document.createElement("input");
+      rateInput.name = "proposalTaxItemRate";
+      rateInput.type = "number";
+      rateInput.min = "0";
+      rateInput.max = "100";
+      rateInput.step = "0.001";
+      rateInput.placeholder = "Custom %";
+      rateInput.className = "rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-xs";
+      row.appendChild(rateInput);
+
+      proposalTaxItemsContainer.appendChild(row);
+    }
+  }
+
+  function syncTaxModeUI() {
+    if (!taxModeSelect || !taxCustomFields) return;
+    const mode = taxModeSelect.value;
+    const showBox = mode === "custom" || mode === "exempt";
+    taxCustomFields.classList.toggle("hidden", !showBox);
+    taxRateInputBoxes.forEach((box) => {
+      box.classList.toggle("hidden", mode !== "custom");
+    });
+  }
 
   function syncSourceUI() {
     const selected = Array.from(sourceInputs).find((el) => el.checked)?.value ?? "package";
@@ -324,12 +592,18 @@ const error = resolveError(Astro.url.searchParams.get("error"));
     templateSection?.classList.toggle("hidden", !isTemplate);
     packageSection?.classList.toggle("hidden", isTemplate);
     packageOverride?.classList.toggle("hidden", isTemplate);
+    packageTaxOverride?.classList.toggle("hidden", isTemplate);
+    proposalTaxOverrides?.classList.toggle("hidden", !isTemplate);
     if (templateSelect) templateSelect.required = isTemplate;
     if (packageSelect) packageSelect.required = !isTemplate;
   }
 
   sourceInputs.forEach((input) => input.addEventListener("change", syncSourceUI));
+  templateSelect?.addEventListener("change", renderProposalTaxOverrides);
+  taxModeSelect?.addEventListener("change", syncTaxModeUI);
   syncSourceUI();
+  renderProposalTaxOverrides();
+  syncTaxModeUI();
 
   const clientSelect = document.getElementById(
     "existingClientId",
