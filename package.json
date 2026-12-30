@@ -42,7 +42,7 @@
     "cf": "^1.4.0",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "wrangler": "^4.177.0"
   },
   "allowScripts": {
