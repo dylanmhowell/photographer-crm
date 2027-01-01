@@ -210,6 +210,48 @@ export function isAllowedRedirectUrl(
   }
 }
 
+export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * Wrapper around `fetch` that enforces an abort timeout while respecting any
+ * caller-supplied `init.signal`. Compatible with Cloudflare Workers and Node.
+ */
+export async function fetchWithTimeout(
+  input: string | URL | Request,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const ms = Math.max(1, timeoutMs);
+  const controller = new AbortController();
+  const callerSignal = init.signal;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    controller.abort(
+      new DOMException(`Request timed out after ${ms}ms`, "TimeoutError"),
+    );
+  }, ms);
+
+  try {
+    return await fetchImpl(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
 /**
  * Fetch a validated public HTTPS URL while verifying every redirect hop BEFORE following it,
  * preventing SSRF / HTTP-downgrade bypasses via 3xx redirects.
@@ -218,12 +260,17 @@ export async function fetchPublicHttps(
   rawUrl: string,
   init: Omit<RequestInit, "redirect"> = {},
   maxRedirects = 4,
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
 ): Promise<{ response: Response; finalUrl: string } | null> {
   let currentUrl = sanitizePublicHttpsUrl(rawUrl);
   if (!currentUrl) return null;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
+    const res = await fetchWithTimeout(
+      currentUrl,
+      { ...init, redirect: "manual" },
+      timeoutMs,
+    );
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       try {

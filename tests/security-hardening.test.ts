@@ -33,8 +33,15 @@ import {
   verifyTotpCode,
 } from "../src/lib/mfa";
 import { generateQrMatrix, renderQrSvg } from "../src/lib/qr";
-import { checkEdgeRateLimit, type RateLimitKvLike } from "../src/lib/security";
-import { verifyTurnstileToken } from "../src/lib/turnstile";
+import {
+  checkEdgeRateLimit,
+  fetchWithTimeout,
+  type RateLimitKvLike,
+} from "../src/lib/security";
+import {
+  resetTurnstileUnconfiguredWarningForTests,
+  verifyTurnstileToken,
+} from "../src/lib/turnstile";
 
 describe("scoped AES-256-GCM encryption & key rotation", () => {
   const cookieSecret = "c".repeat(40);
@@ -376,5 +383,89 @@ describe("edge KV rate limiting, Turnstile, and Cloudflare Access", () => {
       if (prevTurnstile === undefined) delete process.env.TURNSTILE_SECRET_KEY;
       else process.env.TURNSTILE_SECRET_KEY = prevTurnstile;
     }
+  });
+
+  it("logs a one-time warning when Turnstile is unconfigured in non-dev/production environments", async () => {
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    const prevNodeEnv = process.env.NODE_ENV;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+
+    try {
+      resetTurnstileUnconfiguredWarningForTests();
+      delete process.env.NODE_ENV;
+
+      // Local dev / test stays silent and fail-open
+      const localRes = await verifyTurnstileToken(
+        { APP_URL: "http://localhost:4321" },
+        "",
+      );
+      assert.equal(localRes.ok, true);
+      assert.equal(localRes.skipped, true);
+      assert.equal(warnings.length, 0);
+
+      // Non-dev / production logs once and still fails open
+      process.env.NODE_ENV = "production";
+      const prodRes1 = await verifyTurnstileToken({}, "");
+      const prodRes2 = await verifyTurnstileToken({}, "");
+      assert.equal(prodRes1.ok, true);
+      assert.equal(prodRes1.skipped, true);
+      assert.equal(prodRes2.ok, true);
+      assert.equal(prodRes2.skipped, true);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0]!, /TURNSTILE_SITE_KEY/);
+    } finally {
+      console.warn = origWarn;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      resetTurnstileUnconfiguredWarningForTests();
+    }
+  });
+
+  it("fetchWithTimeout resolves with an AbortSignal, aborts on timeout, and respects caller signal", async () => {
+    let seenSignal: AbortSignal | null | undefined;
+    const okFetch = (async (_input: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const okRes = await fetchWithTimeout("https://example.com/ok", {}, 500, okFetch);
+    assert.equal(okRes.status, 200);
+    assert.ok(seenSignal instanceof AbortSignal);
+    assert.equal(seenSignal.aborted, false);
+
+    const hangingFetch = (async (_input: unknown, init?: RequestInit) => {
+      await new Promise<void>((_resolve, reject) => {
+        const sig = init?.signal;
+        if (sig?.aborted) {
+          reject(sig.reason ?? new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        sig?.addEventListener("abort", () => {
+          reject(sig.reason ?? new DOMException("Aborted", "AbortError"));
+        });
+      });
+      return new Response("never", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await assert.rejects(
+      () => fetchWithTimeout("https://example.com/slow", {}, 25, hangingFetch),
+      (err: unknown) => err instanceof Error && err.name === "TimeoutError",
+    );
+
+    const caller = new AbortController();
+    setTimeout(() => caller.abort(new Error("caller-aborted")), 15);
+    await assert.rejects(
+      () =>
+        fetchWithTimeout(
+          "https://example.com/cancelled",
+          { signal: caller.signal },
+          5_000,
+          hangingFetch,
+        ),
+      /caller-aborted/,
+    );
   });
 });

@@ -2,6 +2,7 @@ import type { Db } from "../db";
 import { emailLog } from "../db/schema";
 import type { AppEnv } from "./env";
 import { createId } from "./id";
+import { fetchWithTimeout } from "./security";
 import { recordProposalEvent } from "./tracking";
 
 function sanitizeResendTagValue(value: string): string {
@@ -71,7 +72,7 @@ export async function sendEmail(
 
     const replyTo = resolveEmailReplyTo(opts.replyTo, env.EMAIL_REPLY_TO);
 
-    const res = await fetch("https://api.resend.com/emails", {
+    const res = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${env.RESEND_API_KEY}`,
