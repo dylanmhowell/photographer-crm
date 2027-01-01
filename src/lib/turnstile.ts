@@ -1,7 +1,42 @@
 import type { AppEnv } from "./env";
-import { timingSafeEqual } from "./security";
+import { fetchWithTimeout, timingSafeEqual } from "./security";
 
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+const TURNSTILE_TIMEOUT_MS = 5_000;
+
+let warnedUnconfiguredInProd = false;
+
+/** @internal Reset module-level one-time warning flag in unit tests. */
+export function resetTurnstileUnconfiguredWarningForTests(): void {
+  warnedUnconfiguredInProd = false;
+}
+
+function isNonDevEnvironment(env?: { APP_URL?: string }): boolean {
+  const viteEnv = (
+    import.meta as ImportMeta & { env?: { PROD?: boolean; DEV?: boolean } }
+  ).env;
+  if (viteEnv?.PROD === true) return true;
+  if (typeof process !== "undefined" && process.env?.NODE_ENV === "production") {
+    return true;
+  }
+  if (viteEnv?.DEV === true) return false;
+  if (env?.APP_URL) {
+    try {
+      const host = new URL(env.APP_URL).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+      if (
+        host !== "localhost" &&
+        host !== "127.0.0.1" &&
+        host !== "::1" &&
+        !host.endsWith(".localhost")
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed APP_URL values when checking environment.
+    }
+  }
+  return false;
+}
 
 export function isTurnstileConfigured(
   env: Pick<AppEnv, "TURNSTILE_SITE_KEY" | "TURNSTILE_SECRET_KEY">,
@@ -11,15 +46,24 @@ export function isTurnstileConfigured(
 
 /**
  * Verify a Cloudflare Turnstile response token server-side.
- * - When Turnstile is not configured on the deployment, returns `{ ok: true, skipped: true }`.
+ * - When Turnstile is not configured on the deployment, returns `{ ok: true, skipped: true }`
+ *   (and logs a one-time warning in non-dev / production environments so misconfigured deploys are visible).
  * - When configured, fails closed on missing/invalid tokens or upstream errors.
  */
 export async function verifyTurnstileToken(
-  env: Pick<AppEnv, "TURNSTILE_SITE_KEY" | "TURNSTILE_SECRET_KEY">,
+  env: Pick<AppEnv, "TURNSTILE_SITE_KEY" | "TURNSTILE_SECRET_KEY"> & {
+    APP_URL?: string;
+  },
   token: string | null | undefined,
   remoteIp?: string | null,
 ): Promise<{ ok: boolean; skipped?: boolean; errorCodes?: string[] }> {
   if (!isTurnstileConfigured(env)) {
+    if (!warnedUnconfiguredInProd && isNonDevEnvironment(env)) {
+      warnedUnconfiguredInProd = true;
+      console.warn(
+        "[turnstile] TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY are unset in a non-dev environment; bot protection is disabled (fail-open).",
+      );
+    }
     return { ok: true, skipped: true };
   }
 
@@ -36,15 +80,16 @@ export async function verifyTurnstileToken(
     body.set("remoteip", remoteIp);
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5_000);
   try {
-    const res = await fetch(TURNSTILE_VERIFY_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-      signal: controller.signal,
-    });
+    const res = await fetchWithTimeout(
+      TURNSTILE_VERIFY_URL,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+      },
+      TURNSTILE_TIMEOUT_MS,
+    );
     if (!res.ok) {
       return { ok: false, errorCodes: [`http-${res.status}`] };
     }
@@ -59,8 +104,6 @@ export async function verifyTurnstileToken(
   } catch (err) {
     console.error("Turnstile siteverify failed", err);
     return { ok: false, errorCodes: ["verify-network-error"] };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

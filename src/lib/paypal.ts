@@ -1,4 +1,5 @@
 import type { AppEnv } from "./env";
+import { fetchWithTimeout } from "./security";
 
 export const PAYPAL_ALLOWED_HOSTS = [
   "www.paypal.com",
@@ -32,7 +33,7 @@ export async function getPayPalAccessToken(env: AppEnv): Promise<string> {
   }
 
   const auth = btoa(`${env.PAYPAL_CLIENT_ID}:${env.PAYPAL_CLIENT_SECRET}`);
-  const res = await fetch(`${paypalBase(env.PAYPAL_MODE)}/v1/oauth2/token`, {
+  const res = await fetchWithTimeout(`${paypalBase(env.PAYPAL_MODE)}/v1/oauth2/token`, {
     method: "POST",
     headers: {
       Authorization: `Basic ${auth}`,
@@ -124,7 +125,7 @@ export async function createPayPalOrder(
   };
 
   const token = await getPayPalAccessToken(env);
-  const res = await fetch(`${paypalBase(env.PAYPAL_MODE)}/v2/checkout/orders`, {
+  const res = await fetchWithTimeout(`${paypalBase(env.PAYPAL_MODE)}/v2/checkout/orders`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -182,7 +183,7 @@ export async function capturePayPalOrder(
   }
 
   const token = await getPayPalAccessToken(env);
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${paypalBase(env.PAYPAL_MODE)}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
     {
       method: "POST",

@@ -2,6 +2,7 @@ import type { Db } from "../db";
 import { emailLog } from "../db/schema";
 import type { AppEnv } from "./env";
 import { createId } from "./id";
+import { fetchWithTimeout } from "./security";
 
 export function isTwilioConfigured(env: AppEnv): boolean {
   return Boolean(
@@ -54,7 +55,7 @@ export async function sendSms(
     Body: opts.body,
   });
 
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
     {
       method: "POST",

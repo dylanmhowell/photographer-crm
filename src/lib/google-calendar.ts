@@ -7,7 +7,11 @@ import {
 } from "./crypto";
 import type { AppEnv } from "./env";
 import { parseIcsBusyIntervals, type BusyInterval } from "./ical";
-import { fetchPublicHttps, sanitizePublicHttpsUrl } from "./security";
+import {
+  fetchPublicHttps,
+  fetchWithTimeout,
+  sanitizePublicHttpsUrl,
+} from "./security";
 
 const GOOGLE_TOKEN_SCOPE = "google-calendar-token";
 const ICAL_FEED_SCOPE = "ical-feed-url";
@@ -113,7 +117,7 @@ export async function exchangeGoogleCodeForTokens(
     grant_type: "authorization_code",
   });
 
-  const res = await fetch(GOOGLE_TOKEN_URL, {
+  const res = await fetchWithTimeout(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
@@ -131,7 +135,7 @@ export async function exchangeGoogleCodeForTokens(
 
   let email: string | undefined;
   try {
-    const userRes = await fetch(GOOGLE_USERINFO_URL, {
+    const userRes = await fetchWithTimeout(GOOGLE_USERINFO_URL, {
       headers: { Authorization: `Bearer ${data.access_token}` },
     });
     if (userRes.ok) {
@@ -165,7 +169,7 @@ export async function refreshGoogleAccessToken(
     grant_type: "refresh_token",
   });
 
-  const res = await fetch(GOOGLE_TOKEN_URL, {
+  const res = await fetchWithTimeout(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
@@ -235,7 +239,7 @@ export async function getWorkspaceGoogleAccessToken(
 export async function listGoogleCalendars(
   accessToken: string,
 ): Promise<GoogleCalendarItem[]> {
-  const res = await fetch(`${GOOGLE_CALENDAR_API}/users/me/calendarList`, {
+  const res = await fetchWithTimeout(`${GOOGLE_CALENDAR_API}/users/me/calendarList`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) return [];
@@ -268,7 +272,7 @@ export async function fetchGoogleFreeBusy(
   timeMax: Date,
 ): Promise<BusyInterval[]> {
   const ids = calendarIds.length ? calendarIds : ["primary"];
-  const res = await fetch(`${GOOGLE_CALENDAR_API}/freeBusy`, {
+  const res = await fetchWithTimeout(`${GOOGLE_CALENDAR_API}/freeBusy`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -320,7 +324,7 @@ export async function createGoogleCalendarEvent(
     attendeeName?: string | null;
   },
 ): Promise<string | null> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(calendarId || "primary")}/events`,
     {
       method: "POST",
@@ -361,7 +365,7 @@ export async function deleteGoogleCalendarEvent(
   eventId: string,
 ): Promise<void> {
   try {
-    await fetch(
+    await fetchWithTimeout(
       `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(calendarId || "primary")}/events/${encodeURIComponent(eventId)}`,
       {
         method: "DELETE",

@@ -1,4 +1,5 @@
 import type { AppEnv } from "./env";
+import { fetchWithTimeout } from "./security";
 
 type JwkKey = JsonWebKey & { kid?: string; kty?: string; alg?: string };
 
@@ -54,7 +55,7 @@ async function fetchAccessJwks(teamDomain: string): Promise<JwkKey[]> {
     return cached.keys;
   }
 
-  const res = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`, {
+  const res = await fetchWithTimeout(`https://${teamDomain}/cdn-cgi/access/certs`, {
     headers: { Accept: "application/json" },
   });
   if (!res.ok) {

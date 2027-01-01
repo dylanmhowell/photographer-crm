@@ -1,5 +1,5 @@
 import type { AppEnv } from "./env";
-import { escapeHtml, timingSafeEqual } from "./security";
+import { escapeHtml, fetchWithTimeout, timingSafeEqual } from "./security";
 
 const SIGNWELL_API = "https://www.signwell.com/api/v1";
 const DOCUMENT_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
@@ -99,7 +99,7 @@ async function signwellFetch(
     headers.set("Content-Type", "application/json");
   }
 
-  return fetch(`${SIGNWELL_API}${path}`, { ...init, headers });
+  return fetchWithTimeout(`${SIGNWELL_API}${path}`, { ...init, headers });
 }
 
 export async function createSignWellDocument(
